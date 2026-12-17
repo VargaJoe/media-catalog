@@ -1,0 +1,27 @@
+const {spawn}=require('node:child_process');
+const path=require('node:path');const fs=require('node:fs/promises');const net=require('node:net');const assert=require('node:assert/strict');const {chromium}=require('playwright');
+const root=path.resolve(__dirname,'..');
+(async()=>{let apiProcess,appProcess,browser;let diagnostics='';
+ try {
+ const out=path.join(root,'artifacts','windows-native-smoke');await fs.mkdir(out,{recursive:true});
+ await fs.mkdir(path.join(root,'.build','tmp'),{recursive:true});
+ const temporary=await fs.mkdtemp(path.join(root,'.build','windows-smoke-profile-'));
+ apiProcess=spawn(path.join(root,'.venv','Scripts','python.exe'),['-u','tests/serve_remote_fixture.py'],{cwd:root,env:{...process.env,TEMP:path.join(root,'.build','tmp'),TMP:path.join(root,'.build','tmp')},windowsHide:true,stdio:['ignore','pipe','pipe']});apiProcess.stderr.on('data',d=>diagnostics+=d);
+ const port=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('API startup: '+diagnostics.slice(-600))),30000);apiProcess.stdout.on('data',d=>{const m=String(d).match(/FIXTURE_PORT=(\d+)/);if(m){clearTimeout(timer);resolve(+m[1]);}});apiProcess.on('error',reject);});const api='http://127.0.0.1:'+port;
+ for(let i=0;i<60;i++){try{if((await fetch(api+'/api/server-info')).ok)break;}catch{}await new Promise(r=>setTimeout(r,200));}
+ const listener=net.createServer();await new Promise(r=>listener.listen(0,'127.0.0.1',r));const debugPort=listener.address().port;await new Promise(r=>listener.close(r));
+ appProcess=spawn((process.env.MEDIA_CATALOG_WINDOWS_EXE || path.join(root,'dist','windows','MediaCatalog','MediaCatalog.exe')),['--test-debugging-port',String(debugPort)],{cwd:root,env:{...process.env,LOCALAPPDATA:temporary,TEMP:path.join(root,'.build','tmp'),TMP:path.join(root,'.build','tmp')},windowsHide:false,stdio:'ignore'});
+ await new Promise((resolve,reject)=>{appProcess.once('error',reject);appProcess.once('spawn',resolve);});
+ await fs.writeFile(path.join(root,'.build','windows-smoke-state.json'),JSON.stringify({pid:appProcess.pid,port:debugPort,started:new Date().toISOString()}));
+ appProcess.on('exit',(code,signal)=>console.log('Native process exit',code,signal));
+ let endpoint;for(let i=0;i<120;i++){try{const response=await fetch(`http://127.0.0.1:${debugPort}/json/version`);if(response.ok){endpoint=(await response.json()).webSocketDebuggerUrl;break;}}catch{}await new Promise(r=>setTimeout(r,250));}if(!endpoint)throw new Error('Packaged WebView2 did not expose smoke CDP endpoint');
+ browser=await chromium.connectOverCDP(endpoint);const context=browser.contexts()[0];let page;
+ for(let i=0;i<60;i++){page=context.pages().find(p=>p.url().startsWith('http://127.0.0.1:'));if(page)break;await new Promise(r=>setTimeout(r,200));}assert.ok(page,'real packaged UI page');page.setDefaultTimeout(15000);const errors=[];page.on('pageerror',err=>errors.push(err.message));
+ await page.waitForFunction(()=>window.catalogClient && ['disconnected','configuration'].includes(catalogClient.state));
+ await page.locator('#server-url').fill(api);await page.locator('#connection-submit').click();await page.locator('#owner-password').waitFor({state:'visible'});await page.locator('#owner-password').fill('e2e-test-password');await page.locator('#connection-submit').click();await page.waitForFunction(()=>catalogClient.state==='ready'&&window.app);
+ const item=await page.evaluate(async()=>{const r=await catalogClient.fetch('/api/items',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:'Packaged Windows fixture',media_type:'book'})});return r.json();});
+ const results=[];for(const skin of ['comfortable-v1','dense-v1','detailed-v1','timeline-v1']) {await page.evaluate(s=>layoutManager.loadLayout(s),skin);await page.waitForFunction(()=>document.getElementById('layout-stylesheet').sheet);for(const destination of ['home','library','people','import','settings']){await page.evaluate(p=>app.render(p),destination);assert.equal(await page.evaluate(()=>app.currentPage),destination);assert.ok(await page.locator('#catalog-header').isVisible());assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:path.join(out,`${skin}-${destination}.png`)});results.push({skin,page:destination,passed:true});}}
+ await page.evaluate(()=>app.render('home'));assert.equal(await page.locator('.metric strong').first().textContent(),'1');await page.locator('.recent-item').click();await page.locator('.library-detail-panel.open').waitFor();assert.match(await page.locator('.library-detail-panel').innerText(),/Packaged Windows fixture/);assert.equal((await page.evaluate(id=>catalogClient.fetch('/api/items/'+id).then(r=>r.json()),item.id)).title,'Packaged Windows fixture');
+ assert.deepEqual(errors,[]);assert.equal(await page.evaluate(()=>MEDIA_CATALOG_CLIENT.version),(await fs.readFile(path.join(root,'VERSION'),'utf8')).trim());await fs.writeFile(path.join(out,'results.json'),JSON.stringify({runtime:'Actual packaged MediaCatalog.exe / WebView2',real_authenticated_api:true,owner_data_accessed:false,results,page_errors:errors},null,2));console.log('PASS actual packaged Windows WebView2: 20 skin/page checks, owner login, real CRUD/readback and item navigation');
+ } finally {await browser?.close().catch(()=>{});appProcess?.kill();apiProcess?.kill();}
+})().catch(err=>{console.error(err);process.exitCode=1;});

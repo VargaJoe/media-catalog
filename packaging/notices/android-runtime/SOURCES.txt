@@ -1,0 +1,21 @@
+CPython-LICENSE.txt
+https://raw.githubusercontent.com/python/cpython/v3.12.15/LICENSE
+SHA256 3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf
+Apache-2.0.txt
+https://www.apache.org/licenses/LICENSE-2.0.txt
+SHA256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+ML-Kit-terms.html
+https://developers.google.com/ml-kit/terms
+Retrieved 2026-10-31
+Original HTML SHA256 c320896a0b2a9c56fcf5c974c63c991ed53b2cc49039aefef41ac95caa3c3096
+Offline copy without page scripts, article unchanged. SHA256 55dcd1c20012cfcfb5e6dd4ff7f5250b20d4bd9bdc2bc873b3a9bffcc4343f60
+Google-APIs-terms.html
+https://developers.google.com/terms
+Retrieved 2026-10-31
+Original HTML SHA256 b601d8c682a5cbdafbc4fb01d46470f9e7752ed138dc58d6bee2d0dd8d74d54d
+Offline copy without page scripts, article unchanged. SHA256 72aea659c2f07d393e247dadb0e7ec6028f6c90c3a57d86b6fc5e694e3813626
+CPython-3.12-license.rst
+https://raw.githubusercontent.com/python/cpython/v3.12.15/Doc/license.rst
+certifi-LICENSE
+https://files.pythonhosted.org/packages/32/d1/a3652fe2c19134d0d15922177821d863cbd7e842d53a21bbe7e8e3a1b5ac/certifi-2026.10.23-py3-none-any.whl
+Wheel SHA256 e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1

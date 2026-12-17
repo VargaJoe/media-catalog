@@ -1,0 +1,71 @@
+.photo-intake { gap: .75rem; }
+.photo-scroll { overflow-y: auto; min-height: 0; padding-right: .25rem; }
+/* Give the native WebView one bounded scroll owner. An auto-sized wrapper
+   plus the generic form scroller can leave the lower review controls clipped. */
+body[data-layout] .book-form-container .form-container.photo-intake {
+    flex: 1 1 0;
+    height: 100%;
+    overflow: hidden;
+}
+body[data-layout] .book-form-container .photo-intake > .photo-scroll {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+}
+body[data-layout] .book-form-container .photo-intake .photo-review-form {
+    flex: none;
+    overflow: visible;
+}
+.photo-status { border-left: 3px solid var(--primary, #4d71e8); padding: .6rem .8rem; background: var(--background); }
+.photo-help, .photo-intake fieldset p { font-size: .9rem; color: var(--text-secondary, var(--text)); line-height: 1.5; }
+.photo-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: .8rem 0; }
+.photo-intake .btn { min-height: 44px; }
+.photo-preview { display: flex; align-items: center; gap: 1rem; }
+.photo-preview > img { width: 100px; height: 145px; object-fit: contain; }
+.photo-ocr { margin: 1rem 0; }
+.photo-ocr textarea { width: 100%; box-sizing: border-box; }
+.photo-isbns { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0; }
+.photo-lines { list-style: none; padding: 0; }
+.photo-lines li { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: .5rem; }
+.photo-lines li span { flex: 1 1 180px; overflow-wrap: anywhere; }
+.photo-intake .photo-review-form { overflow: visible; display: block; }
+.photo-intake h3 { margin: 1.3rem 0 .7rem; }
+.photo-field-grid, .photo-search-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin: .75rem 0; }
+.photo-field-grid label, .photo-search-controls label { display: flex; flex-direction: column; gap: .3rem; }
+.photo-intake input:not([type=radio]):not([type=checkbox]), .photo-intake textarea, .photo-intake select { width: 100%; min-height: 44px; box-sizing: border-box; }
+.photo-intake fieldset { border: 1px solid var(--border); padding: .75rem; margin: .8rem 0; border-radius: 5px; }
+.photo-intake fieldset label { display: flex; align-items: flex-start; gap: .5rem; padding: .4rem 0; line-height: 1.5; }
+.photo-intake input[type=radio], .photo-intake input[type=checkbox] { min-width: 20px; min-height: 20px; margin-top: .2rem; }
+.photo-cover-choices img { width: 60px; max-height: 95px; object-fit: contain; }
+.photo-candidate { display: flex; gap: .75rem; border: 1px solid var(--border); border-radius: 6px; padding: .8rem; margin: .75rem 0; }
+.photo-candidate > img { width: 80px; height: 120px; object-fit: contain; }
+.photo-candidate > div { flex: 1; min-width: 0; }
+.photo-candidate h4, .photo-candidate p { margin: 0 0 .5rem; overflow-wrap: anywhere; }
+.photo-candidate dl { display: grid; grid-template-columns: auto 1fr; gap: .25rem .6rem; margin: .5rem 0; }
+.photo-candidate dt { font-weight: 600; }
+.photo-candidate dd { margin: 0; overflow-wrap: anywhere; }
+.photo-candidate pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
+.photo-visual { font-weight: 600; }
+.photo-review-confirm { display: flex; align-items: flex-start; gap: .5rem; margin: 1rem 0; }
+.photo-duplicates { border-left: 3px solid var(--primary, #4d71e8); padding-left: .75rem; }
+.photo-duplicates:empty { display: none; }
+.photo-duplicates > div { margin: .5rem 0; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.photo-recovery { background: var(--background); padding: .5rem; }
+.photo-recovery:empty { display: none; }
+.photo-receipt .btn { min-height: 44px; }
+.photo-receipt section { border-bottom: 1px solid var(--border); padding: .5rem 0 1rem; }
+.photo-receipt p { line-height: 1.5; }
+.photo-receipt dl { display: grid; grid-template-columns: auto 1fr; gap: .4rem .8rem; }
+.photo-receipt dt { font-weight: 600; }
+.photo-receipt dd { margin: 0; overflow-wrap: anywhere; }
+.photo-receipt-ocr { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; background: var(--background); padding: .75rem; }
+@media (max-width: 600px) {
+    .photo-field-grid, .photo-search-controls { grid-template-columns: 1fr; }
+    .photo-candidate { flex-direction: column; }
+    .photo-candidate > img { width: 90px; }
+    .photo-intake .modal-header-actions { gap: .5rem; }
+    .photo-intake h2 { font-size: 1.25rem; }
+}

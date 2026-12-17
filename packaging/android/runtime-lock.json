@@ -1,0 +1,158 @@
+{
+  "version": "3.12.15-0",
+  "openssl": "3.5.9 29 Sep 2026",
+  "artifacts": [
+    {
+      "filename": "target-3.12.15-0-arm64-v8a.zip",
+      "sha256": "bcc3cb4edcff25c8c3103cf45ea35b66ef0a728bb2b3e7731d3c045093ff6d39",
+      "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/target/3.12.15-0/target-3.12.15-0-arm64-v8a.zip",
+      "upstreamSha1": "5b6401c7035424b239f7384d477eb56e07161c3a"
+    },
+    {
+      "filename": "target-3.12.15-0.pom",
+      "sha256": "8b5fbf7c81fc5ac7ca641d1a5b1fce6853568e83ae9cd72c5ba0752ed2a02b66",
+      "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/target/3.12.15-0/target-3.12.15-0.pom",
+      "upstreamSha1": "bbd538bf654752c4014d93df6e6f55301468a2cb"
+    },
+    {
+      "filename": "target-3.12.15-0-x86_64.zip",
+      "sha256": "83a977b2b4b1bdb9c8a5a65571bf0ff865777ec8cfcc593de6696a6aaf859a60",
+      "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/target/3.12.15-0/target-3.12.15-0-x86_64.zip",
+      "upstreamSha1": "cf0db380eaa58ef573ecdcd9f035d3a3970c8232"
+    },
+    {
+      "filename": "target-3.12.15-0-stdlib-pyc.zip",
+      "sha256": "3d2c518265718355b4ddbb7bb7a0fced519699c3184501185d2ed3150c3e9b06",
+      "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/target/3.12.15-0/target-3.12.15-0-stdlib-pyc.zip",
+      "upstreamSha1": "fd080b3edb198e21c082b9879f8d9efa3652880b"
+    }
+  ],
+  "nativeLibraries": {
+    "lib/arm64-v8a/libpython3.so": "025d16ae19208efd5b430491362b3ad84481279af2fcc9394fd9acd3f9dbdeac",
+    "lib/arm64-v8a/libsqlite3_chaquopy.so": "1e348dceef9c46754e6be14f2a58e6d34441afb03974b36fa0710f8ee50ebf2d",
+    "lib/arm64-v8a/libcrypto_python.so": "e13734377377603cda9c2ea6d6171fc4d639d8a0768050a8a22cdaa3b40f0ece",
+    "lib/arm64-v8a/libssl_chaquopy.so": "024d7a7696e789443642645df35929994aa8a4a3cb4d46b2fe7415d64f9a2282",
+    "lib/arm64-v8a/libpython3.12.so": "0c57a3036f7578e3236ec995ce0931922e708bc108a638a4b27fab5a001f3421",
+    "lib/arm64-v8a/libsqlite3_python.so": "e8c9c26012244a175013d17188a65300abedb946bd959b5b59fc19b63dfb92b9",
+    "lib/arm64-v8a/libcrypto_chaquopy.so": "766c1744b32da624ca78d3996806b43631f28222576ba80bb5688e5c3041f0be",
+    "lib/arm64-v8a/libssl_python.so": "c54e3be0d21c43d908b0891d8c8775785f4045c168d21105b7284f8895383944",
+    "lib/x86_64/libpython3.so": "c4c052abce0b1972c5cd2238049cc78457f9e9394e51c0371c3aefac54e5461b",
+    "lib/x86_64/libsqlite3_chaquopy.so": "fbaa66914e0971e119c50e7eca3df8593d1c59cdc1c7b045815b8bf06f1868ee",
+    "lib/x86_64/libcrypto_python.so": "6ea087b40b65deb40cc9b1763e823b5a89f23a7570e723411968329099fc51dd",
+    "lib/x86_64/libssl_chaquopy.so": "4a3f2907be854faf1a7def9209489e65045a0a52fb1080aa6b0af85feac34fee",
+    "lib/x86_64/libpython3.12.so": "9cf17a7870a2bc27be6178bbd608429a85edca0fa3acdb6d7e52caca005770bb",
+    "lib/x86_64/libsqlite3_python.so": "03fbc586626baa1952bdfba93f43ae4f11f965c613d329784742f4dd4f97917a",
+    "lib/x86_64/libcrypto_chaquopy.so": "b582c9ede7b21e16bfbd05ad7ad6fc428e785035a6f222810a9bee52966b6e66",
+    "lib/x86_64/libssl_python.so": "3f33b8221d4a8efe0f0891d95b3e29f38225e35a9e4ce725c1d9a7601cf13ef9"
+  },
+  "caBundle": {
+    "certifiVersion": "2026.10.23",
+    "sha256": "2ef52ad56b4803e264045c915e55c236cbfa045b84b81efefc218a19eb44bd2b",
+    "apkPath": "assets/chaquopy/cacert.pem",
+    "upstreamWheelUrl": "https://files.pythonhosted.org/packages/32/d1/a3652fe2c19134d0d15922177821d863cbd7e842d53a21bbe7e8e3a1b5ac/certifi-2026.10.23-py3-none-any.whl",
+    "upstreamWheelSha256": "e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1",
+    "matchesUpstreamCertifi": true
+  },
+  "runtimeArtifacts": [
+    {
+      "component": "bootstrap",
+      "version": "17.2.0",
+      "filename": "bootstrap-17.2.0-3.12.imy",
+      "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/runtime/bootstrap/17.2.0/bootstrap-17.2.0-3.12.imy",
+      "sha256": "da5aa1a1de142b86031c16a0c4cfac625aaa69d2175a09ae65a9234de5f7c79b",
+      "upstreamSha1": "114bf973cdbf003e12593b47c58133a84cf43222"
+    },
+    {
+      "component": "bootstrap",
+      "version": "17.2.0",
+      "filename": "bootstrap-17.2.0.pom",
+      "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/runtime/bootstrap/17.2.0/bootstrap-17.2.0.pom",
+      "sha256": "2a82d56f5746c244f6034f4f6d6eae2cd6155fa5dbeaa9525177b46597b6d874",
+      "upstreamSha1": "273c21cd12930f97f08062571dde87575af159e1"
+    },
+    {
+      "component": "chaquopy",
+      "version": "17.2.0",
+      "filename": "chaquopy-17.2.0-3.12-arm64-v8a.so",
+      "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/runtime/chaquopy/17.2.0/chaquopy-17.2.0-3.12-arm64-v8a.so",
+      "sha256": "61c6d213f0ea3aaa932f8c72d7efdde262a9a249adbd56b7233b179aa53e0e62",
+      "upstreamSha1": "3b4d4db5a208bbabe930d232c14012735f3311c7"
+    },
+    {
+      "component": "chaquopy",
+      "version": "17.2.0",
+      "filename": "chaquopy-17.2.0.pom",
+      "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/runtime/chaquopy/17.2.0/chaquopy-17.2.0.pom",
+      "sha256": "0195e94255ad82e7dd508246aad77f635fb1ea01a7ecb3a1605283cdc178f891",
+      "upstreamSha1": "ce77a655d97db1a6c600d734aaf5a2a904ad33c9"
+    },
+    {
+      "component": "chaquopy",
+      "version": "17.2.0",
+      "filename": "chaquopy-17.2.0-3.12-x86_64.so",
+      "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/runtime/chaquopy/17.2.0/chaquopy-17.2.0-3.12-x86_64.so",
+      "sha256": "3eb9779813fe9daad3875162b3b454b583bdbfcc743da939fe4230ab2ce9d238",
+      "upstreamSha1": "d66676dd642907e11e01870b866744a63a1fb541"
+    },
+    {
+      "component": "chaquopy_java",
+      "version": "17.2.0",
+      "filename": "chaquopy_java-17.2.0.module",
+      "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/runtime/chaquopy_java/17.2.0/chaquopy_java-17.2.0.module",
+      "sha256": "38b101fe3b63b08942db8305bd5af100be180086de7e863fc808ecf4b0b9f51b",
+      "upstreamSha1": "254f7208cb825f5f6cbe0fcb3315577258a6cfed"
+    },
+    {
+      "component": "chaquopy_java",
+      "version": "17.2.0",
+      "filename": "chaquopy_java-17.2.0.pom",
+      "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/runtime/chaquopy_java/17.2.0/chaquopy_java-17.2.0.pom",
+      "sha256": "ef6076a451166376182f9841f832c267dae2c0548840902999e92bbcb31581ba",
+      "upstreamSha1": "2e6bd227c8f8b14984ff63973baaa2e3bab6fa79"
+    },
+    {
+      "component": "chaquopy_java",
+      "version": "17.2.0",
+      "filename": "chaquopy_java-17.2.0.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/runtime/chaquopy_java/17.2.0/chaquopy_java-17.2.0.jar",
+      "sha256": "9cf6f66ba74f89e334f9da3ffade49cfd3f48ed06030557299087216d7054c35",
+      "upstreamSha1": "5ad39ab4974c49416dab58ef5797aa5cf4efaee3"
+    },
+    {
+      "component": "libchaquopy_java",
+      "version": "17.2.0",
+      "filename": "libchaquopy_java-17.2.0-3.12-x86_64.so",
+      "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/runtime/libchaquopy_java/17.2.0/libchaquopy_java-17.2.0-3.12-x86_64.so",
+      "sha256": "5af9f3f9df656d0ed2e15229d53927d61687478868e48d384b7b5384d9f73f29",
+      "upstreamSha1": "2d9adb237fd9d65d308aebb88f2176b5350b6cf0"
+    },
+    {
+      "component": "libchaquopy_java",
+      "version": "17.2.0",
+      "filename": "libchaquopy_java-17.2.0.pom",
+      "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/runtime/libchaquopy_java/17.2.0/libchaquopy_java-17.2.0.pom",
+      "sha256": "914819344caaed97062bbd36f4ff1ecc73b37759f27cb6949397ed7e24c009dc",
+      "upstreamSha1": "07a310e44b0155a57180bbb48fd5bb2df9f0aea4"
+    },
+    {
+      "component": "libchaquopy_java",
+      "version": "17.2.0",
+      "filename": "libchaquopy_java-17.2.0-3.12-arm64-v8a.so",
+      "url": "https://repo.maven.apache.org/maven2/com/chaquo/python/runtime/libchaquopy_java/17.2.0/libchaquopy_java-17.2.0-3.12-arm64-v8a.so",
+      "sha256": "44f186f4a4daf1c65acabf0803703f41f7d2748799e8e94ba73217b7ba7b14a1",
+      "upstreamSha1": "7b542d9ece344aff3ad56129090b8fccd2dd1ea4"
+    }
+  ],
+  "bootstrapSetuptoolsSubset": {
+    "version": "68.2.2",
+    "contains": [
+      "pkg_resources"
+    ],
+    "absentVulnerableModules": [
+      "setuptools/package_index.py",
+      "setuptools/_distutils/filelist.py",
+      "setuptools/wheel.py"
+    ],
+    "artifactSha256": "da5aa1a1de142b86031c16a0c4cfac625aaa69d2175a09ae65a9234de5f7c79b"
+  }
+}

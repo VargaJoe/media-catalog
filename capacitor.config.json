@@ -1,0 +1,15 @@
+{
+  "appId": "io.gitjoe.mediacatalog",
+  "appName": "Media Catalog",
+  "loggingBehavior": "none",
+  "webDir": "mobile/www",
+  "server": {
+    "hostname": "localhost",
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  }
+}

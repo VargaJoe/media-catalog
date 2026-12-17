@@ -1,0 +1,5 @@
+# Unified-diff context markers and the exact upstream license retain trailing spaces.
+packaging/android/*.patch whitespace=-blank-at-eol
+packaging/android/licenses/libtiff-LICENSE.md whitespace=-blank-at-eol
+packaging/notices/** -text -whitespace linguist-vendored
+website/consent.js text eol=lf

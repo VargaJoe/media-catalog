@@ -1,0 +1,4895 @@
+/**
+ * media-catalog Single Page Application (SPA)
+ *
+ * ROUTING STRATEGY (Frontend Internal Concern):
+ * Uses hash-based routing (#home, #library, #people, #import)
+ *
+ * Why:
+ * - Fragment (#) never sent to server → backend has zero routing logic
+ * - F5 refresh preserves page (browser keeps fragment)
+ * - Offline-compatible (no server round-trip for navigation)
+ * - Backend remains pure JSON API with no routing complexity
+ *
+ * Future migration to path-based routing (/library, /people) is possible
+ * without touching backend - only app.js routing logic would change.
+ *
+ * See docs/ARCHITECTURE.md for details.
+ */
+
+// CatalogClient resolves API paths against the selected server.
+const API_BASE = '/api';
+
+class App {
+    constructor() {
+        this.currentPage = 'home';
+        this.books = [];
+        this.people = [];
+        this.pendingAuthors = [];
+        this.pendingContributors = [];
+        this.selectedBook = null;  // Track currently viewed/edited book
+        this.editingBookId = null; // Track if in edit mode
+        this.pendingCoverFile = null; // Track cover file for new book
+        this.pendingEditCoverFile = null; // Track cover file for edit book
+        this.pendingCoverRemoval = false; // Track if cover should be removed
+        this.pendingAuthorsForEdit = [];
+        this.pendingContributorsForEdit = [];
+        this.originalContributorsForEdit = [];
+        this.bookSearchResults = [];
+        this.bookSearchState = { isbn: '', title: '', author: '', source: 'openlibrary' };
+        this.bookSearchStatusText = '';
+        this.bookSearchOpenSection = 'search';
+        this.activeBookSearchMode = 'add';
+        this.searchEditBookId = null;
+        this.lastAutofillData = null;
+        this.pendingImportedCoverPath = null;
+        this.pendingImportedCoverPathEdit = null;
+        this.pendingAutofillSource = null;
+        this.editAutofillSourceLabel = null;
+        this.pendingSearchApplyResult = null;
+        this.editSearchSnapshot = null;
+        this.searchSources = null;
+        this.currentMediaTypeFilter = 'all';
+        this.libraryQuery = '';
+        this.libraryLetter = 'all';
+        this.librarySort = 'recent';
+        this.librarySortDirection = 'desc';
+        this.libraryOwnedOnly = false;
+        this.librarySearchOpen = false;
+        this.photoIntake = new CatalogPhotoIntake(this, window.catalogClient);
+        this.photoReceipt = new CatalogPhotoReceipt(this, window.catalogClient);
+        this.isLibrarySidebarOpen = false;
+
+        // Import state management
+        this.importInProgress = false;
+        this.importStatus = null; // Store current status HTML
+        this.importStartTime = null;
+        this.importFileName = null;
+
+        this.init();
+    }
+
+    init() {
+        // Initialize layout manager first
+        if (typeof layoutManager !== 'undefined') {
+            layoutManager.init();
+            layoutManager.updateLayoutDropdown();
+        }
+
+        this.setupEventListeners();
+        this.handleRouteChange();
+        // Listen for hash changes (back button, direct URL navigation, F5 refresh)
+        window.addEventListener('hashchange', () => this.handleRouteChange());
+        window.addEventListener('catalog-layout-change', () => {
+            if (this.currentPage === 'library') this.displayBooks();
+        });
+        window.addEventListener('resize', () => {
+            if (this.currentPage === 'library') this.syncLibraryPanels();
+        });
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && this.handleBackNavigation()) event.preventDefault();
+        });
+    }
+
+    handleRouteChange() {
+        // Extract page from URL hash: http://localhost:8000/#library → 'library'
+        // Default to 'home' if hash is empty or invalid
+        const hash = window.location.hash.slice(1) || 'home';
+        const page = ['home', 'library', 'people', 'import', 'settings', 'history', 'progress', 'collections', 'lists'].includes(hash) ? hash : 'home';
+        this.render(page);
+    }
+
+    setupEventListeners() {
+        document.querySelectorAll('.nav-link').forEach(link => {
+            link.addEventListener('click', (e) => {
+                e.preventDefault();
+                const page = e.currentTarget.getAttribute('data-page');
+                this.render(page);
+            });
+        });
+    }
+
+    async render(page) {
+        // Hash navigation must not recreate catalog controls after disconnect.
+        if (window.catalogClient?.state !== 'ready') return;
+        // Reconnecting must keep an uncertain photo save available for receipt
+        // reconciliation rather than replacing its modal with a fresh library.
+        if (page === this.currentPage && this.photoIntake?.active) return;
+        if (document.getElementById('book-form-container')?.classList.contains('active')) {
+            if (document.querySelector('#book-form-container form') && !window.confirm('Elveted az űrlap módosításait?')) {
+                window.history.replaceState(null, '', `#${this.currentPage}`);
+                return;
+            }
+            this.hideForm();
+        }
+        this.hideForm();
+        page = page === 'lists' ? 'collections' : page;
+        page = ['home', 'library', 'people', 'import', 'settings', 'history', 'progress', 'collections'].includes(page) ? page : 'home';
+        const renderRevision = this.renderRevision = (this.renderRevision || 0) + 1;
+        this.catalogReturn = null;
+        this.currentPage = page;
+        if (page !== 'library') this.selectedBook = null;
+        document.body.classList.remove('catalog-panel-open');
+        const shellHeader = document.getElementById('catalog-header'); if (shellHeader) shellHeader.inert = false;
+        const appDiv = document.getElementById('app');
+        window.CatalogShell?.showPage(page);
+
+        // Update URL hash without triggering hashchange event
+        if (window.location.hash.slice(1) !== page) {
+            window.history.pushState(null, '', `#${page}`);
+        }
+
+        // Remove active class from all nav links
+        document.querySelectorAll('.nav-link').forEach(link => {
+            link.classList.remove('active');
+        });
+        // Add active class to current nav link
+        document.querySelector(`[data-page="${page}"]`)?.classList.add('active');
+
+        switch (page) {
+            case 'home':
+                appDiv.innerHTML = this.renderHome();
+                await this.loadOverview();
+                break;
+            case 'library':
+                appDiv.innerHTML = this.renderLibrary();
+                await this.loadPeopleOnly();
+                if (window.catalogClient?.state !== 'ready' || renderRevision !== this.renderRevision) return;
+                await this.loadBooks();
+                if (renderRevision !== this.renderRevision) return;
+                this.syncLibraryPanels();
+                break;
+            case 'people':
+                appDiv.innerHTML = this.renderPeople();
+                await this.loadPeople();
+                break;
+            case 'import':
+                appDiv.innerHTML = this.renderImport();
+                break;
+            case 'settings':
+                appDiv.innerHTML = '';
+                break;
+            case 'history':
+            case 'progress':
+            case 'collections':
+                appDiv.innerHTML = this.renderPersonalPage(page);
+                await this.loadPersonalPage();
+                break;
+            default:
+                appDiv.innerHTML = this.renderHome();
+        }
+    }
+
+    renderLibrary() {
+        // Always show split-panel layout (sidebar | books-list with detail panel overlay)
+        const detailPanel = this.selectedBook ? this.renderDetailPanel(this.selectedBook) : '';
+
+        return `
+            <div class="page library-page library-viewport">
+                <div class="library-container">
+                    <div class="library-header-banner">
+                        <div class="library-info">
+                            <h2 class="library-title">Katalógus</h2>
+                            <div class="library-stats">
+                                <span class="library-count" aria-live="polite"><strong id="library-item-count">${this.books.length}</strong> <span id="library-count-label">elem</span></span>
+                                <div class="library-sort-controls">
+                                  <label class="library-sort-label"><span class="sr-only">Rendezés</span><select id="library-sort" class="library-sort" aria-label="Rendezés" onchange="app.setLibrarySort(this.value)">
+                                    ${[['recent','Felvitel ideje'],['title','Cím szerint'],['author','Szerző szerint'],['year','Év szerint']].map(([value,label])=>`<option value="${value}"${this.librarySort === value ? ' selected' : ''}>${label}</option>`).join('')}
+                                  </select></label>
+                                  <button id="library-sort-direction" type="button" class="library-sort-direction" onclick="app.toggleLibrarySortDirection()" ${this.librarySortDirectionAttributes()}>${this.librarySortDirectionContent()}</button>
+                                </div>
+                            </div>
+                            <div class="library-header-actions">
+                                <button type="button" class="btn" onclick="app.toggleLibrarySearch()" aria-label="Keresés">${window.CatalogView.icon('search')}Keresés</button>
+                                <button id="library-sidebar-toggle"
+                                        class="btn btn-sidebar-toggle"
+                                        type="button"
+                                        aria-controls="library-sidebar"
+                                        aria-expanded="${this.isLibrarySidebarOpen}"
+                                        onclick="app.toggleLibrarySidebar()">
+                                    ${window.CatalogView.icon('filter')}Szűrők
+                                </button>
+                                <button type="button" class="btn btn-add-book" onclick="app.showLibraryEntryMenu()">${window.CatalogView.icon('plus')}Felvitel</button>
+                            </div>
+                        </div>
+                    </div>
+                    <main class="library-main">
+                        <!-- Content area: sidebar and books list -->
+                        <aside id="library-sidebar"
+                               class="library-sidebar ${this.isLibrarySidebarOpen ? 'open' : ''}"
+                               aria-hidden="${!this.isLibrarySidebarOpen}">
+                            <div class="mobile-panel-header">
+                                <button type="button" class="mobile-panel-back" onclick="app.toggleLibrarySidebar()">← Katalógus</button>
+                                <h2>Szűrők</h2>
+                            </div>
+                            <div class="sidebar-section">
+                                <h3>Médiatípus</h3>
+                                <div class="media-filter-options">
+                                    ${['all', 'book', 'comic', 'movie', 'game', 'music', 'board_game'].map(type => `
+                                        <button class="media-filter-button ${this.currentMediaTypeFilter === type ? 'active' : ''}"
+                                                onclick="app.filterByMediaType('${type}')">
+                                            ${type === 'all' ? 'Összes' : this.getMediaTypeLabel(type)}
+                                        </button>
+                                    `).join('')}
+                                </div>
+                            </div>
+                            <div class="sidebar-section">
+                                <label class="library-owned-filter">Tulajdonlás<select id="library-ownership" onchange="app.setLibraryOwnership(this.value)">${[['all','Összes'],['owned','Saját példány'],['missing','Nincs meg']].map(([value,label])=>`<option value="${value}"${(this.libraryOwnership || (this.libraryOwnedOnly?'owned':'all'))===value?' selected':''}>${label}</option>`).join('')}</select></label>
+                                <h3>Kezdőbetű</h3>
+                                <div class="alpha-pagination">
+                                  <button type="button" class="alpha-button ${this.libraryLetter === 'all' ? 'active' : ''}" onclick="app.filterByLetter('all')">Összes</button>
+                                  ${'AÁBCDEÉFGHIÍJKLMNOÓÖŐPQRSTUÚÜŰVWXYZ'.split('').map(letter=>`<button type="button" class="alpha-button ${this.libraryLetter === letter ? 'active' : ''}" onclick="app.filterByLetter('${letter}')">${letter}</button>`).join('')}
+                                </div>
+                                <button type="button" class="btn btn-secondary" onclick="app.resetLibraryFilters()">Szűrők törlése</button>
+                            </div>
+                        </aside>
+                        <div class="library-content">
+                          <label id="library-search-row" class="library-search-row" ${this.librarySearchOpen ? '' : 'hidden'}>${window.CatalogView.icon('search')}<input id="library-search" type="search" placeholder="Cím, szerző, ISBN…" aria-label="Keresés a könyvtárban" value="${this.escapeHtml(this.libraryQuery)}" oninput="app.searchLibrary(this.value)"></label>
+                          <div id="books-list"></div>
+                        </div>
+                        <!-- End of content area -->
+
+                        <aside class="library-detail-panel ${this.selectedBook ? 'open' : ''}" aria-label="Item details">
+                            <div class="mobile-panel-header">
+                                <button type="button" class="mobile-panel-back" onclick="app.backToLibrary()">← Katalógus</button>
+                                <h2>Elem adatai</h2>
+                            </div>
+                            ${detailPanel}
+                        </aside>
+
+                        <div id="book-form-container" class="book-form-container"></div>
+                    </main>
+                </div>
+                <div class="library-mobile-actions" aria-label="Katalógusi műveletek">
+                  <button type="button" onclick="app.toggleLibrarySearch()" aria-label="Keresés">${window.CatalogView.icon('search')}<span>Keresés</span></button>
+                  <button type="button" class="library-add-action" onclick="app.showLibraryEntryMenu()">${window.CatalogView.icon('plus')}<span>Felvitel</span></button>
+                  <button id="library-mobile-filter" type="button" onclick="app.toggleLibrarySidebar()" aria-label="Szűrők" aria-controls="library-sidebar" aria-expanded="${this.isLibrarySidebarOpen}">${window.CatalogView.icon('filter')}<span>Szűrők</span><span class="library-filter-dot" hidden></span></button>
+                </div>
+            </div>
+        `;
+    }
+
+    renderDetailPanel(book) {
+        // Right-side detail panel for split-view layout
+        const isEditing = this.editingBookId === book.id;
+
+        if (isEditing) {
+            // Show edit form in detail panel
+            return this.renderEditBookFormPanel(book);
+        }
+
+        const mainFields = [
+            ['Publisher / Studio / Label', book.publisher],
+            ['Publication / Release Year', book.publication_year],
+            ['ISBN', book.isbn],
+            ['Genre', book.genre],
+            ['Language', book.language],
+            ['Country', book.country],
+            ['Format', book.format],
+            ['Pages', book.pages],
+            ['Collection Status', book.collection_status !== false ? 'In Collection' : 'Not In Collection'],
+            ['Location', book.location],
+            ['Quantity', book.quantity]
+        ].map(([label, value]) => this.renderDetailField(label, value)).join('');
+        const publicationFields = [
+            ['Series', book.series],
+            ['Issue No.', book.issue_no],
+            ['Edition', book.edition],
+            ['Printed By', book.printed_by],
+            ['Width', book.width],
+            ['Height', book.height],
+            ['Cover width (mm)', book.width_mm],
+            ['Height (mm)', book.height_mm],
+            ['Spine thickness (mm)', book.thickness_mm],
+            ['Weight (g)', book.weight_g],
+            ['Original Title', book.original_title],
+            ['Original Subtitle', book.original_subtitle],
+            ['Original Publisher', book.original_publisher],
+            ['Original Publish Date', book.original_publish_date],
+            ['Original Country', book.original_country],
+            ['Original Language', book.original_language],
+            ['Extras', book.extras]
+        ].map(([label, value]) => this.renderDetailField(label, value)).join('');
+        const personalFields = [
+            ['Owner', book.owner],
+            ['Acquired', book.acquisition_date],
+            ['Source', book.acquisition_source],
+            ['Condition', book.condition],
+            ['Signed By', book.signed_by],
+            ['Purchase Price', book.acquisition_price],
+            ['Current Value', book.current_value],
+            ['Consumed', book.read_it ? 'Yes' : 'No'],
+            ['Dates', book.reading_dates],
+            ['Tags', book.tags],
+            ['Subjects', book.subjects],
+            ['Rare / Collectible', book.rare ? 'Yes' : 'No']
+        ].map(([label, value]) => this.renderDetailField(label, value)).join('');
+        const notesFields = [
+            ['My Rating', book.rating !== null && book.rating !== undefined ? `${this.escapeHtml(book.rating)}/10` : null],
+            ['Plot / Synopsis', book.plot],
+            ['Notes', book.notes],
+            ['Characters / Additional Credits', book.characters]
+        ].map(([label, value]) => this.renderDetailField(label, value)).join('');
+
+        return `
+            <div class="detail-panel-scroll">
+                <div class="book-detail-panel">
+                    <div class="book-infobox">
+                        <div class="book-cover-section">${this.renderBookCover(book)}</div>
+                        <div class="book-info-section">
+                            <div id="book-authors-section-panel" class="book-authors-section book-authors-readonly"></div>
+                            <button class="btn-close-panel" onclick="app.backToLibrary()" title="Close">×</button>
+                            <span class="media-type-badge">${this.getMediaTypeLabel(book.media_type)}</span>
+                            <h2 class="detail-panel-title">${this.escapeHtml(book.title)}</h2>
+                            ${book.subtitle ? `<p class="subtitle">${this.escapeHtml(book.subtitle)}</p>` : ''}
+                            <div class="book-id ${book.collection_status !== false ? 'in-collection' : 'not-in-collection'}">
+                                Item #${Number(book.id)}${book.legacy_index ? ` · Legacy #${this.escapeHtml(book.legacy_index)}` : ''}
+                            </div>
+                        </div>
+                    </div>
+                    <div class="book-detail-fields">
+                        <h3>Main Information</h3>
+                        ${mainFields}
+                        ${publicationFields ? `<h3>Edition / Release Details</h3>${publicationFields}` : ''}
+                        ${this.renderTypeMetadataDetails(book.media_type, book.type_metadata || {})}
+                        ${this.renderPhotoReceiptControl(book)}
+                        <section class="personal-item-entry"><h3>Saját történet és haladás</h3><button class="btn" onclick="app.personalItem(${Number(book.id)})">Előzmények, haladás és listák →</button></section>
+                        <h3>Personal Information</h3>
+                        ${personalFields}
+                        ${notesFields ? `<h3>Plot & Notes</h3>${notesFields}` : ''}
+                        ${this.renderLinksDetails(book.links)}
+                    </div>
+                </div>
+            </div>
+            <div class="detail-panel-actions">
+                <button class="btn btn-primary" onclick="app.startEditItem(${Number(book.id)})">✎ Edit Item</button>
+                <button class="btn btn-danger" onclick="app.deleteBook(${Number(book.id)})">🗑 Delete</button>
+            </div>
+        `;
+    }
+
+    renderDetailField(label, value) {
+        if (value === null || value === undefined || value === '') return '';
+        return `<p><strong>${this.escapeHtml(label)}:</strong> ${this.escapeHtml(String(value))}</p>`;
+    }
+
+    renderTypeMetadataDetails(mediaType, metadata) {
+        const physicalVolume = this.renderPhysicalVolumeDetails(metadata?.physical_volume);
+        const entries = Object.entries(metadata || {}).filter(([key, value]) =>
+            key !== 'photo_save_receipt' && key !== 'physical_volume' &&
+            value !== null && value !== undefined && value !== ''
+        );
+        if (entries.length === 0) return physicalVolume;
+        const fields = entries.map(([key, value]) => {
+            const label = key.split('_').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
+            const normalizedBoolean = typeof value === 'string' ? value.toLowerCase() : value;
+            const displayValue = normalizedBoolean === true || normalizedBoolean === 'true'
+                ? 'Yes'
+                : (normalizedBoolean === false || normalizedBoolean === 'false' ? 'No' : value);
+            return this.renderDetailField(label, displayValue);
+        }).join('');
+        return `<h3>${this.getMediaTypeLabel(mediaType)} Metadata</h3>${fields}${physicalVolume}`;
+    }
+
+    renderPhysicalVolumeDetails(value) {
+        let volume;
+        try {
+            volume = typeof value === 'string' ? JSON.parse(value) : value;
+        } catch {
+            return '';
+        }
+        if (!volume || typeof volume !== 'object' || Array.isArray(volume) ||
+            !Number.isSafeInteger(volume.part_number) || !Number.isSafeInteger(volume.part_count) ||
+            volume.part_number < 1 || volume.part_count < 2 || volume.part_number > volume.part_count) return '';
+        const part = this.renderDetailField('Fizikai kötet', `${volume.part_number}/${volume.part_count}`);
+        const setIsbn = [volume.set_isbn, volume.source_set_isbn]
+            .find(isbn => typeof isbn === 'string' && isbn.trim());
+        const isbn = this.renderDetailField('Készlet ISBN', setIsbn);
+        const covers = [...new Set(Array.isArray(volume.source_cover_paths) ? volume.source_cover_paths : [])]
+            .filter(path => {
+                if (typeof path !== 'string' || !path.startsWith('covers/') || /[\u0000-\u001f\u007f]/.test(path)) return false;
+                try {
+                    catalogClient.mediaPath(path);
+                    return true;
+                } catch {
+                    return false;
+                }
+            });
+        const coverImages = covers.length ? `<p><strong>Az eredeti készlet borítói:</strong></p>
+            <div class="cover-preview">${covers.map((path, index) =>
+                `<img data-catalog-media="${this.escapeHtml(path)}" alt="Az eredeti készlet borítója ${index + 1}" class="cover-preview-img">`
+            ).join('')}</div>` : '';
+        return `<h3>Kötet adatai</h3>${part}${isbn}${coverImages}`;
+    }
+
+    renderPhotoReceiptControl(book) {
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(book.type_metadata?.photo_save_receipt || ''))) return '';
+        return `<p><button type="button" class="btn btn-secondary" onclick="app.showPhotoSaveReceipt(${Number(book.id)})">Fotós felvitel eredete</button></p>`;
+    }
+
+    showPhotoSaveReceipt(bookId) {
+        if (this.selectedBook?.id === bookId) this.photoReceipt.open(this.selectedBook);
+    }
+
+    renderLinksDetails(value) {
+        if (!value) return '';
+        let links = [];
+        try {
+            const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+            links = Array.isArray(parsed) ? parsed : [];
+        } catch {
+            links = String(value).split(/\r?\n/).filter(Boolean);
+        }
+        const validLinks = links.map(link => this.safeExternalUrl(link)).filter(Boolean);
+        if (validLinks.length === 0) return '';
+        return `
+            <h3>Links</h3>
+            <ul class="detail-links">
+                ${validLinks.map(link => `
+                    <li><a href="${this.escapeHtml(String(link))}" target="_blank" rel="noopener noreferrer">${this.escapeHtml(String(link))}</a></li>
+                `).join('')}
+            </ul>
+        `;
+    }
+
+    renderEditBookFormPanel(book) {
+        // Simplified edit form for detail panel
+        return `
+            <div class="form-container">
+                <h2>Edit Book: ${this.escapeHtml(book.title)}</h2>
+                <form onsubmit="event.preventDefault(); app.updateBook(${Number(book.id)}, this); return false;">
+                    ${this.renderMediaTypeSelect(book.media_type)}
+                    <div class="form-group">
+                        <label>Title *</label>
+                        <input type="text" name="title" value="${this.escapeHtml(book.title || '')}" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Subtitle</label>
+                        <input type="text" name="subtitle" value="${this.escapeHtml(book.subtitle || '')}">
+                    </div>
+                    <div class="form-group">
+                        <label>ISBN</label>
+                        <input type="text" name="isbn" value="${this.escapeHtml(book.isbn || '')}">
+                    </div>
+                    <div class="form-group">
+                        <label>Publication Year</label>
+                        <input type="number" name="publication_year" value="${this.escapeHtml(book.publication_year || '')}">
+                    </div>
+                    <div class="form-group">
+                        <label>Publisher</label>
+                        <input type="text" name="publisher" value="${this.escapeHtml(book.publisher || '')}">
+                    </div>
+                    <div class="form-group">
+                        <label>Language</label>
+                        <input type="text" name="language" value="${this.escapeHtml(book.language || '')}">
+                    </div>
+                    <div class="form-group">
+                        <label>Format</label>
+                        <input type="text" name="format" placeholder="e.g., Hardcover, Paperback" value="${this.escapeHtml(book.format || '')}">
+                    </div>
+                    <div class="form-group">
+                        <label>Page Count</label>
+                        <input type="number" name="pages" value="${this.escapeHtml(book.pages || '')}">
+                    </div>
+                    <div class="form-group">
+                        <label>My Rating</label>
+                        <input type="number" name="rating" min="0" max="10" value="${this.escapeHtml(book.rating || '')}">
+                    </div>
+                    <div class="form-group">
+                        <label>Notes</label>
+                        <textarea name="notes" rows="3">${this.escapeHtml(book.notes || '')}</textarea>
+                    </div>
+                    <div class="form-group">
+                        <label>Acquisition Date</label>
+                        <input type="date" name="acquisition_date" value="${this.escapeHtml(book.acquisition_date || '')}">
+                    </div>
+                    <div class="form-group">
+                        <label>Acquisition Source</label>
+                        <input type="text" name="acquisition_source" placeholder="e.g., Library, Bookstore, Gift" value="${this.escapeHtml(book.acquisition_source || '')}">
+                    </div>
+                    <div class="form-group">
+                        <label>Acquisition Price</label>
+                        <input type="text" name="acquisition_price" placeholder="e.g., $19.99" value="${this.escapeHtml(book.acquisition_price || '')}">
+                    </div>
+
+                    <div id="edit-book-authors-section" class="book-authors-section">
+                        <!-- Authors section for edit in panel -->
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary">Update Book</button>
+                        <button type="button" class="btn btn-secondary" onclick="app.cancelEdit()">
+                            Cancel
+                        </button>
+                    </div>
+                </form>
+            </div>
+        `;
+    }
+
+    renderBookDetail(book) {
+        const isEditing = this.editingBookId === book.id;
+
+        if (isEditing) {
+            return this.renderEditBookForm(book);
+        }
+
+        return `
+            <div class="page library-page">
+                <div class="page-header">
+                    <button class="btn btn-secondary" onclick="app.backToLibrary()">
+                        ← Back to Library
+                    </button>
+                </div>
+
+                <div class="book-detail">
+                    <div class="book-cover-section">
+                        ${this.renderBookCover(book)}
+                    </div>
+                    <div class="book-info-section">
+                        <h1>${this.escapeHtml(book.title)}</h1>
+                        ${book.subtitle ? `<p class="subtitle">${this.escapeHtml(book.subtitle)}</p>` : ''}
+
+                    <div id="book-authors-section" class="book-authors-section book-authors-readonly">
+                        <!-- Read-only authors list loaded here -->
+                    </div>
+
+                    <div class="book-detail-fields">
+                        <!-- Main Info -->
+                        <h3>Main Information</h3>
+                        ${book.genre ? `<p><strong>Genre:</strong> ${this.escapeHtml(book.genre)}</p>` : ''}
+                        ${book.publication_year ? `<p><strong>Year:</strong> ${this.escapeHtml(book.publication_year)}</p>` : ''}
+                        ${book.publisher ? `<p><strong>Publisher:</strong> ${this.escapeHtml(book.publisher)}</p>` : ''}
+                        ${book.language ? `<p><strong>Language:</strong> ${this.escapeHtml(book.language)}</p>` : ''}
+                        ${book.format ? `<p><strong>Format:</strong> ${this.escapeHtml(book.format)}</p>` : ''}
+                        ${book.pages ? `<p><strong>Pages:</strong> ${this.escapeHtml(book.pages)}</p>` : ''}
+                        ${book.isbn ? `<p><strong>ISBN:</strong> ${this.escapeHtml(book.isbn)}</p>` : ''}
+                        ${book.legacy_index ? `<p><strong>Legacy Index:</strong> ${this.escapeHtml(book.legacy_index)}</p>` : ''}
+                        ${book.collection_status !== false ? `<p><strong>Status:</strong> In Collection</p>` : `<p><strong>Status:</strong> Not In Collection</p>`}
+                        ${book.location ? `<p><strong>Location:</strong> ${this.escapeHtml(book.location)}</p>` : ''}
+                        ${book.quantity ? `<p><strong>Quantity:</strong> ${this.escapeHtml(book.quantity)}</p>` : ''}
+
+                        <!-- Details -->
+                        ${(book.series || book.edition || book.original_title || book.width || book.height || book.width_mm || book.height_mm || book.thickness_mm || book.weight_g) ? `
+                        <h3>Publication Details</h3>
+                        ${book.series ? `<p><strong>Series:</strong> ${this.escapeHtml(book.series)}</p>` : ''}
+                        ${book.issue_no ? `<p><strong>Issue No.:</strong> ${this.escapeHtml(book.issue_no)}</p>` : ''}
+                        ${book.edition ? `<p><strong>Edition:</strong> ${this.escapeHtml(book.edition)}</p>` : ''}
+                        ${book.printed_by ? `<p><strong>Printed By:</strong> ${this.escapeHtml(book.printed_by)}</p>` : ''}
+                        ${book.width ? `<p><strong>Width:</strong> ${this.escapeHtml(book.width)}</p>` : ''}
+                        ${book.height ? `<p><strong>Height:</strong> ${this.escapeHtml(book.height)}</p>` : ''}
+                        ${this.renderDetailField('Cover width (mm)', book.width_mm)}
+                        ${this.renderDetailField('Height (mm)', book.height_mm)}
+                        ${this.renderDetailField('Spine thickness (mm)', book.thickness_mm)}
+                        ${this.renderDetailField('Weight (g)', book.weight_g)}
+                        ${book.original_title ? `<p><strong>Original Title:</strong> ${this.escapeHtml(book.original_title)}</p>` : ''}
+                        ${book.original_publisher ? `<p><strong>Original Publisher:</strong> ${this.escapeHtml(book.original_publisher)}</p>` : ''}
+                        ${book.original_publish_date ? `<p><strong>Original Publish Date:</strong> ${this.escapeHtml(book.original_publish_date)}</p>` : ''}
+                        ${book.extras ? `<p><strong>Extras:</strong> ${this.escapeHtml(book.extras)}</p>` : ''}
+                        ` : ''}
+
+                        <!-- Personal -->
+                        ${(book.owner || book.condition || book.tags) ? `
+                        <h3>Personal Information</h3>
+                        ${book.owner ? `<p><strong>Owner:</strong> ${this.escapeHtml(book.owner)}</p>` : ''}
+                        ${book.acquisition_date ? `<p><strong>Acquired:</strong> ${this.escapeHtml(book.acquisition_date)}</p>` : ''}
+                        ${book.acquisition_source ? `<p><strong>Source:</strong> ${this.escapeHtml(book.acquisition_source)}</p>` : ''}
+                        ${book.condition ? `<p><strong>Condition:</strong> ${this.escapeHtml(book.condition)}</p>` : ''}
+                        ${book.signed_by ? `<p><strong>Signed By:</strong> ${this.escapeHtml(book.signed_by)}</p>` : ''}
+                        ${book.acquisition_price ? `<p><strong>Cover Price:</strong> ${this.escapeHtml(book.acquisition_price)}</p>` : ''}
+                        ${book.current_value ? `<p><strong>Current Value:</strong> ${this.escapeHtml(book.current_value)}</p>` : ''}
+                        ${book.read_it ? `<p><strong>Read:</strong> Yes</p>` : `<p><strong>Read:</strong> No</p>`}
+                        ${book.reading_dates ? `<p><strong>Reading Dates:</strong> ${this.escapeHtml(book.reading_dates)}</p>` : ''}
+                        ${book.tags ? `<p><strong>Tags:</strong> ${this.escapeHtml(book.tags)}</p>` : ''}
+                        ${book.subjects ? `<p><strong>Subjects:</strong> ${this.escapeHtml(book.subjects)}</p>` : ''}
+                        ` : ''}
+
+                        <!-- Plot & Notes -->
+                        ${(book.rating || book.plot || book.notes) ? `
+                        <h3>Plot & Notes</h3>
+                        ${book.rating ? `<p><strong>Rating:</strong> ${this.escapeHtml(book.rating)}/10</p>` : ''}
+                        ${book.plot ? `<p><strong>Plot:</strong> ${this.escapeHtml(book.plot)}</p>` : ''}
+                        ${book.notes ? `<p><strong>Notes:</strong> ${this.escapeHtml(book.notes)}</p>` : ''}
+                        ` : ''}
+                    </div>
+
+                    <div class="book-actions">
+                        <button class="btn btn-primary" onclick="app.startEditItem(${Number(book.id)})">
+                            ✎ Edit Item
+                        </button>
+                        <button class="btn btn-danger" onclick="app.deleteBook(${Number(book.id)})">
+                            🗑 Delete Item
+                        </button>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    // Overview, people and import controllers are installed by whole-app.js.
+
+    async loadBooks() {
+        const revision = this.renderRevision;
+        const generation = catalogClient.generation;
+        try {
+            const response = await catalogClient.fetch(`${API_BASE}/items`);
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const books = await response.json();
+            if (revision !== this.renderRevision || generation !== catalogClient.generation) return;
+            this.books = books;
+            this.displayBooks();
+        } catch (error) {
+            console.error('Error loading books:', error);
+            const container = document.getElementById('books-list');
+            if (container && revision === this.renderRevision) container.innerHTML = '<div class="empty-state" role="status"><h3>A katalógus nem tölthető be</h3><p>Az adatok lekérése sikertelen.</p><button class="btn" onclick="app.loadBooks()">Újrapróbálás</button></div>';
+        }
+    }
+
+    displayBooks() {
+        const container = document.getElementById('books-list');
+
+        // If container doesn't exist (e.g., in detail view), skip rendering
+        if (!container) {
+            console.log('books-list container not found, skipping displayBooks');
+            return;
+        }
+
+        const displayedBooks = window.CatalogView.select(this.books, {
+            mediaType: this.currentMediaTypeFilter, query: this.libraryQuery,
+            letter: this.libraryLetter, owned: this.libraryOwnedOnly, ownership: this.libraryOwnership, sort: this.librarySort,
+            direction: this.librarySortDirection
+        });
+
+        const itemCount = document.getElementById('library-item-count');
+        if (itemCount) {
+            itemCount.textContent = displayedBooks.length;
+        }
+
+        if (displayedBooks.length === 0) {
+            container.innerHTML = this.books.length
+                ? '<div class="empty-state"><h3>Nincs találat</h3><p>Módosítsd a keresést vagy a szűrőket.</p><button type="button" class="btn btn-secondary" onclick="app.resetLibraryFilters()">Szűrők törlése</button></div>'
+                : '<div class="empty-state"><h3>A katalógus még üres</h3><p>A Felvitel gombbal hozzáadhatod az első elemet.</p></div>';
+            return;
+        }
+
+        // const booksHtml = this.books.slice(0, 20).map(book => {
+        const booksHtml = displayedBooks.map(book => {
+            const inCollection = book.collection_status !== false;
+            const collectionMarker = `<span class="collection-marker ${inCollection ? 'in-collection' : 'not-in-collection'}" aria-label="${inCollection ? 'Saját példány' : 'Nincs meg'}">${inCollection ? '✓' : '−'}</span>`;
+            const extraFields = window.CatalogView.fields(book).map(([label,value]) => `<span class="book-extra-field"><span class="book-extra-label">${label}</span> <span class="book-extra-value">${this.escapeHtml(value)}</span></span>`).join('');
+
+            return `
+            <button type="button" class="book-card" onclick="app.viewBook(${Number(book.id)})">
+                <div class="book-cover">
+                    ${this.renderBookCoverSmall(book)}
+                </div>
+                <div class="book-info">
+                    <span class="media-type-badge">${this.getMediaTypeLabel(book.media_type)}</span>
+                    <h3 class="book-title">${this.escapeHtml(book.title)}</h3>
+                    ${book.subtitle ? `<p class="book-subtitle">${this.escapeHtml(book.subtitle)}</p>` : ''}
+                    ${book.authors ? `<p class="book-authors">${this.escapeHtml(book.authors)}</p>` : ''}
+                    ${book.publication_year ? `<p class="book-year">${this.escapeHtml(book.publication_year)}</p>` : ''}
+                    <span class="book-extra-fields">${extraFields || '<span class="book-extra-field">További adatok nincsenek megadva</span>'}</span>
+                </div>
+                ${collectionMarker}
+            </button>
+        `}).join('');
+
+        container.innerHTML = `<div class="books-grid">${booksHtml}</div>`;
+    }
+
+    async viewBook(bookId) {
+        const revision = this.renderRevision;
+        const generation = catalogClient.generation;
+        const selection = this.bookSelection = (this.bookSelection || 0) + 1;
+        const book = this.books.find(b => b.id === bookId);
+        if (book) {
+            try {
+                const response = await catalogClient.fetch(`${API_BASE}/items/${bookId}/metadata`);
+                book.type_metadata = response.ok ? await response.json() : {};
+            } catch (error) {
+                console.error('Failed to load type-specific metadata:', error);
+                book.type_metadata = {};
+            }
+            if (revision !== this.renderRevision || generation !== catalogClient.generation || selection !== this.bookSelection || this.currentPage !== 'library') return;
+            this.selectedBook = book;
+            this.editingBookId = null;
+
+            // Update detail panel content without re-rendering the whole page
+            this.updateDetailPanel(book);
+
+            // Load authors for this book
+            await this.loadBookAuthors(bookId);
+        }
+    }
+
+    updateDetailPanel(book) {
+        const detailPanel = document.querySelector('.library-detail-panel');
+        if (detailPanel) {
+            // Release the shared sheet's inert snapshot before detail takes
+            // ownership, including metadata that completes after Menu opened.
+            if (this.isMobileTimeline()) window.CatalogShell?.closePanel(false);
+            // Render the detail panel content
+            detailPanel.innerHTML = `<div class="mobile-panel-header">
+                <button type="button" class="mobile-panel-back" onclick="app.backToLibrary()">← Katalógus</button>
+                <h2>Elem adatai</h2>
+            </div>${this.renderDetailPanel(book)}`;
+
+            // Add open class to show the panel with slide animation
+            detailPanel.classList.add('open');
+            if (this.isLibrarySidebarOpen && this.isMobileTimeline()) this.toggleLibrarySidebar();
+            this.syncLibraryPanels();
+            if (this.isMobileTimeline()) detailPanel.querySelector('.mobile-panel-back')?.focus();
+        }
+    }
+
+    backToLibrary() {
+        if (this.isMobileTimeline() && this.editingBookId !== null
+            && !window.confirm('Elveted a módosításokat és visszatérsz a katalógushoz?')) return;
+        if (this.photoReceipt?.active) this.hideForm();
+        this.selectedBook = null;
+        this.editingBookId = null;
+
+        // Close detail panel without re-rendering the whole page
+        const detailPanel = document.querySelector('.library-detail-panel');
+        if (detailPanel) {
+            detailPanel.classList.remove('open');
+        }
+        this.syncLibraryPanels();
+    }
+
+    async startEditItem(itemId) {
+        const item = this.books.find(candidate => candidate.id === itemId);
+        if (!item) return;
+
+        this.editingBookId = itemId;
+        this.pendingEditCoverFile = null;
+        this.pendingCoverFile = null;
+        this.pendingCoverRemoval = false;
+
+        let metadata = {};
+        try {
+            const response = await catalogClient.fetch(`${API_BASE}/items/${itemId}/metadata`);
+            if (response.ok) metadata = await response.json();
+        } catch (error) {
+            console.error('Failed to load type-specific metadata:', error);
+        }
+
+        const itemData = { ...item, ...metadata };
+        const tabs = this.getTabsForMediaType(item.media_type);
+        const tabButtons = tabs.map((tab, index) =>
+            `<button type="button" class="tab-button ${index === 0 ? 'active' : ''}"
+                     onclick="app.switchTab('${tab.id}')">${tab.label}</button>`
+        ).join('');
+        const tabContents = tabs.map((tab, index) => {
+            let content;
+            if (tab.id === 'covers') {
+                content = `
+                    <div class="form-group">
+                        <label>Upload Cover Image</label>
+                        <input type="file" id="cover-upload" accept="image/*"
+                               onchange="app.handleEditBookCoverUpload(event)">
+                    </div>
+                    <div id="current-covers" class="current-covers">
+                        ${this.renderCurrentCovers(item)}
+                    </div>
+                `;
+            } else {
+                content = this.getTabContent(tab.id, item.media_type, itemData);
+                content = content.replace(
+                    'id="item-contributors-section"',
+                    'id="edit-item-contributors-section"'
+                );
+            }
+            return `
+                <div id="${tab.id}-tab" class="tab-content ${index === 0 ? 'active' : ''}">
+                    ${content}
+                </div>
+            `;
+        }).join('');
+
+        const preservedFields = [
+            'subtitle', 'isbn', 'genre', 'location', 'quantity', 'authors',
+            'publication_year', 'publisher', 'language', 'country', 'format',
+            'pages', 'series', 'issue_no', 'edition', 'printed_by', 'width',
+            'height', 'original_title', 'original_subtitle', 'original_publisher',
+            'original_publish_date', 'original_country', 'original_language',
+            'extras', 'owner', 'condition', 'signed_by', 'current_value',
+            'reading_dates', 'tags', 'acquisition_date', 'acquisition_source',
+            'acquisition_price', 'rating', 'plot', 'notes', 'characters',
+            'covers', 'links', 'subjects'
+        ].map(field => `
+            <input type="hidden" name="${field}" value="${this.escapeHtml(item[field] ?? '')}">
+        `).join('');
+
+        const container = this.openModalContainer();
+        container.innerHTML = `
+            <div class="form-container">
+                <div class="modal-header-actions">
+                    <h2>Edit ${this.getMediaTypeLabel(item.media_type)}: ${this.escapeHtml(item.title)}</h2>
+                    ${item.media_type === 'book' ? `
+                        <button type="button" class="btn btn-secondary"
+                                onclick="app.showEditBookSearch(${Number(item.id)})">Search metadata</button>
+                    ` : ''}
+                </div>
+                <div class="tabs">${tabButtons}</div>
+                <form id="edit-item-form"
+                      onsubmit="event.preventDefault(); app.updateBook(${Number(item.id)}, this); return false;">
+                    ${this.renderMediaTypeSelect(item.media_type)}
+                    ${tabContents}
+                    ${preservedFields}
+                </form>
+                <div class="form-actions">
+                    <button type="button" class="btn btn-primary" data-edit-save
+                            onclick="document.getElementById('edit-item-form').requestSubmit()">Update Item</button>
+                    <button type="button" class="btn btn-secondary" onclick="app.hideForm()">Cancel</button>
+                </div>
+            </div>
+        `;
+        await this.loadContributorsForEdit(itemId);
+    }
+
+    startEditBook(bookId) {
+        const book = this.books.find(b => b.id === bookId);
+        if (!book) return;
+
+        this.editingBookId = bookId; // Set the editing book ID
+
+        // Add modal overlay
+        const overlay = document.createElement('div');
+        overlay.className = 'modal-overlay';
+        overlay.onclick = () => this.hideForm();
+        document.body.appendChild(overlay);
+
+        const container = document.getElementById('book-form-container');
+        container.classList.add('active');
+        const editBanner = this.editAutofillSourceLabel
+            ? `<div class="autofill-banner">Autofilled from ${this.escapeHtml(this.editAutofillSourceLabel)}. Review changes before saving.</div>`
+            : '';
+        container.innerHTML = `
+            <div class="form-container">
+                <div class="modal-header-actions">
+                    <h2>Edit Book: ${this.escapeHtml(book.title)}</h2>
+                    <button type="button" class="btn btn-secondary" onclick="app.showEditBookSearch(${Number(book.id)})">Search metadata</button>
+                </div>
+                <div id="edit-autofill-banner">
+                    ${editBanner}
+                </div>
+
+                <!-- Tab Navigation -->
+                <div class="tabs">
+                    <button class="tab-button active" onclick="app.switchTab('main')">Main</button>
+                    <button class="tab-button" onclick="app.switchTab('details')">Details</button>
+                    <button class="tab-button" onclick="app.switchTab('personal')">Personal</button>
+                    <button class="tab-button" onclick="app.switchTab('credits')">Credits</button>
+                    <button class="tab-button" onclick="app.switchTab('plot-notes')">Plot & Notes</button>
+                    <button class="tab-button" onclick="app.switchTab('covers')">Covers</button>
+                    <button class="tab-button" onclick="app.switchTab('links')">Links</button>
+                </div>
+
+                <form id="edit-book-form" onsubmit="event.preventDefault(); app.updateBook(${Number(book.id)}, this); return false;">
+                    ${this.renderMediaTypeSelect(book.media_type)}
+
+                    <!-- Main Tab -->
+                    <div id="main-tab" class="tab-content active">
+                        <div class="form-group">
+                            <label>Title *</label>
+                            <input type="text" name="title" value="${this.escapeHtml(book.title || '')}" required>
+                        </div>
+                        <!-- Authors section in Main tab -->
+                        <div id="edit-book-authors-section" class="book-authors-section book-authors-edit">
+                            <!-- Editable authors list loaded here -->
+                        </div>
+                        <div class="form-group">
+                            <label>Subtitle</label>
+                            <input type="text" name="subtitle" value="${this.escapeHtml(book.subtitle || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>ISBN</label>
+                            <input type="text" name="isbn" value="${this.escapeHtml(book.isbn || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Genre</label>
+                            <input type="text" name="genre" value="${this.escapeHtml(book.genre || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Publication Year</label>
+                            <input type="number" name="publication_year" value="${this.escapeHtml(book.publication_year || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Publisher</label>
+                            <input type="text" name="publisher" value="${this.escapeHtml(book.publisher || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Language</label>
+                            <input type="text" name="language" value="${this.escapeHtml(book.language || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Format</label>
+                            <input type="text" name="format" placeholder="e.g., Hardcover, Paperback" value="${this.escapeHtml(book.format || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Page Count</label>
+                            <input type="number" name="pages" value="${this.escapeHtml(book.pages || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Collection Status</label>
+                            <select name="collection_status">
+                                <option value="true" ${book.collection_status !== false ? 'selected' : ''}>In Collection</option>
+                                <option value="false" ${book.collection_status === false ? 'selected' : ''}>Not In Collection</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>Location</label>
+                            <input type="text" name="location" value="${this.escapeHtml(book.location || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Quantity</label>
+                            <input type="number" name="quantity" value="${this.escapeHtml(book.quantity || '')}">
+                        </div>
+                    </div>
+
+                    <!-- Details Tab -->
+                    <div id="details-tab" class="tab-content">
+                        <div class="form-group">
+                            <label>Series</label>
+                            <input type="text" name="series" value="${this.escapeHtml(book.series || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Issue No.</label>
+                            <input type="text" name="issue_no" value="${this.escapeHtml(book.issue_no || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Edition</label>
+                            <input type="text" name="edition" value="${this.escapeHtml(book.edition || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Printed By</label>
+                            <input type="text" name="printed_by" value="${this.escapeHtml(book.printed_by || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Width</label>
+                            <input type="text" name="width" placeholder="e.g., 8.5 in" value="${this.escapeHtml(book.width || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Height</label>
+                            <input type="text" name="height" placeholder="e.g., 11 in" value="${this.escapeHtml(book.height || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Original Title</label>
+                            <input type="text" name="original_title" value="${this.escapeHtml(book.original_title || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Original Subtitle</label>
+                            <input type="text" name="original_subtitle" value="${this.escapeHtml(book.original_subtitle || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Original Publisher</label>
+                            <input type="text" name="original_publisher" value="${this.escapeHtml(book.original_publisher || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Original Publish Date</label>
+                            <input type="text" name="original_publish_date" value="${this.escapeHtml(book.original_publish_date || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Original Country</label>
+                            <input type="text" name="original_country" value="${this.escapeHtml(book.original_country || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Original Language</label>
+                            <input type="text" name="original_language" value="${this.escapeHtml(book.original_language || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Extras</label>
+                            <input type="text" name="extras" value="${this.escapeHtml(book.extras || '')}">
+                        </div>
+                    </div>
+
+                    <!-- Personal Tab -->
+                    <div id="personal-tab" class="tab-content">
+                        <div class="form-group">
+                            <label>Owner</label>
+                            <input type="text" name="owner" value="${this.escapeHtml(book.owner || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Condition</label>
+                            <input type="text" name="condition" value="${this.escapeHtml(book.condition || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Signed By</label>
+                            <input type="text" name="signed_by" value="${this.escapeHtml(book.signed_by || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Current Value</label>
+                            <input type="text" name="current_value" value="${this.escapeHtml(book.current_value || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Read It</label>
+                            <select name="read_it">
+                                <option value="true" ${book.read_it ? 'selected' : ''}>Yes</option>
+                                <option value="false" ${!book.read_it ? 'selected' : ''}>No</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>Reading Dates</label>
+                            <input type="text" name="reading_dates" value="${this.escapeHtml(book.reading_dates || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Tags</label>
+                            <input type="text" name="tags" value="${this.escapeHtml(book.tags || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Subjects</label>
+                            <input type="text" name="subjects" placeholder="e.g., History, Science" value="${this.escapeHtml(book.subjects || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Acquisition Date</label>
+                            <input type="date" name="acquisition_date" value="${this.escapeHtml(book.acquisition_date || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Acquisition Source</label>
+                            <input type="text" name="acquisition_source" placeholder="e.g., Library, Bookstore, Gift" value="${this.escapeHtml(book.acquisition_source || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Acquisition Price</label>
+                            <input type="text" name="acquisition_price" placeholder="e.g., $19.99" value="${this.escapeHtml(book.acquisition_price || '')}">
+                        </div>
+                    </div>
+
+                    <!-- Credits Tab -->
+                    <div id="credits-tab" class="tab-content">
+                        <div class="form-group">
+                            <label>Characters</label>
+                            <textarea name="characters" rows="3">${this.escapeHtml(book.characters || '')}</textarea>
+                        </div>
+                    </div>
+
+                    <!-- Plot & Notes Tab -->
+                    <div id="plot-notes-tab" class="tab-content">
+                        <div class="form-group">
+                            <label>Rating</label>
+                            <input type="number" name="rating" min="0" max="10" value="${this.escapeHtml(book.rating || '')}">
+                        </div>
+                        <div class="form-group">
+                            <label>Plot</label>
+                            <textarea name="plot" rows="5">${this.escapeHtml(book.plot || '')}</textarea>
+                        </div>
+                        <div class="form-group">
+                            <label>Notes</label>
+                            <textarea name="notes" rows="5">${this.escapeHtml(book.notes || '')}</textarea>
+                        </div>
+                    </div>
+
+                    <!-- Covers Tab -->
+                    <div id="covers-tab" class="tab-content">
+                        <div class="form-group">
+                            <label>Upload Cover Image</label>
+                            <input type="file" id="cover-upload" accept="image/*" onchange="app.handleEditBookCoverUpload(event)">
+                            <p class="help-text">Select an image file to upload as the book cover. It will be uploaded when you save the book.</p>
+                        </div>
+                        <div id="current-covers" class="current-covers">
+                            ${this.renderCurrentCovers(book)}
+                        </div>
+                        <input type="hidden" name="covers" value="${this.escapeHtml(book.covers || '')}">
+                    </div>
+
+                    <!-- Links Tab -->
+                    <div id="links-tab" class="tab-content">
+                        <p>Link management coming soon</p>
+                    </div>
+
+                </form>
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary" onclick="document.getElementById('edit-book-form').requestSubmit()">Update Book</button>
+                    <button type="button" class="btn btn-secondary" onclick="app.hideForm()">
+                        Cancel
+                    </button>
+                </div>
+            </div>
+        `;
+        // Load authors for editing
+        this.loadBookAuthorsForEdit(bookId);
+    }
+
+    openModalContainer() {
+        let overlay = document.querySelector('.modal-overlay');
+        if (!overlay) {
+            overlay = document.createElement('div');
+            overlay.className = 'modal-overlay';
+            overlay.onclick = () => this.hideForm();
+            document.body.appendChild(overlay);
+        }
+
+        const container = document.getElementById('book-form-container');
+        container.classList.add('active');
+        this.guardModalFocus(container);
+        return container;
+    }
+
+    guardModalFocus(container) {
+        if (this.modalInertState) return;
+        this.modalPreviousFocus = document.activeElement;
+        this.modalInertState = [];
+        for (let current = container; current?.parentElement; current = current.parentElement) {
+            for (const sibling of current.parentElement.children) {
+                if (sibling === current || ['SCRIPT','STYLE','LINK'].includes(sibling.tagName) || sibling.classList.contains('modal-overlay')) continue;
+                this.modalInertState.push({element:sibling, previous:sibling.inert});
+                sibling.inert = true;
+            }
+            if (current.parentElement === document.body) break;
+        }
+        this.modalKeyHandler = event => {
+            if (event.key !== 'Tab' || !container.classList.contains('active')) return;
+            const targets = [...container.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href]')].filter(element => element.getClientRects().length && !element.closest('[hidden], [inert]'));
+            if (!targets.length) return;
+            const index = targets.indexOf(document.activeElement);
+            if ((event.shiftKey && index <= 0) || (!event.shiftKey && (index === -1 || index === targets.length - 1))) {
+                event.preventDefault(); targets[event.shiftKey ? targets.length - 1 : 0].focus();
+            }
+        };
+        document.addEventListener('keydown', this.modalKeyHandler);
+    }
+
+    releaseModalFocus(restoreFocus = true) {
+        this.modalInertState?.forEach(({element,previous}) => { element.inert = previous; });
+        this.modalInertState = null;
+        if (this.modalKeyHandler) document.removeEventListener('keydown', this.modalKeyHandler);
+        this.modalKeyHandler = null;
+        if (restoreFocus && this.modalPreviousFocus?.isConnected) this.modalPreviousFocus.focus({preventScroll:true});
+        this.modalPreviousFocus = null;
+    }
+
+    setCatalogVisible(visible) {
+        // The connection panel must stay interactive while the catalog is
+        // hidden. Preserve the photo draft/receipt and restore its guard later.
+        if (!visible) {
+            this.releaseModalFocus(false);
+            document.body.classList.remove('catalog-panel-open');
+        }
+        document.querySelectorAll('.modal-overlay').forEach(overlay => { overlay.hidden = !visible; });
+        const container = document.getElementById('book-form-container');
+        if (visible && container?.classList.contains('active')) this.guardModalFocus(container);
+        else if (visible) this.syncLibraryPanels();
+    }
+
+    showPhotoBookIntake() {
+        this.hideForm();
+        this.photoIntake.open();
+    }
+
+    async showLibraryEntryMenu() {
+        if (this.currentPage !== 'library') {
+            const generation = catalogClient.generation;
+            const revision = (this.renderRevision || 0) + 1;
+            await this.render('library');
+            if (this.currentPage !== 'library' || revision !== this.renderRevision || generation !== catalogClient.generation) return;
+        }
+        if (window.catalogClient?.state !== 'ready') return;
+        this.hideForm();
+        const container = this.openModalContainer();
+        container.innerHTML = `<div class="form-container library-entry-sheet" role="dialog" aria-modal="true" aria-labelledby="library-entry-title">
+          <div class="modal-header-actions"><h2 id="library-entry-title">Új elem felvitele</h2><button type="button" class="btn btn-secondary" onclick="app.hideForm()">Bezárás</button></div>
+          <button type="button" class="library-entry-choice" aria-label="Fotóval felvitel" onclick="app.showPhotoBookIntake()">${window.CatalogView.icon('camera')}<span><strong>Fotóval felvitel</strong><small>ISBN, borító vagy cím alapján</small></span></button>
+          <button type="button" class="library-entry-choice" aria-label="Kézi felvitel" onclick="app.showMediaTypeSelector()">${window.CatalogView.icon('edit')}<span><strong>Kézi felvitel</strong><small>Könyv, film, zene vagy játék</small></span></button>
+        </div>`;
+        container.querySelector('button')?.focus();
+    }
+
+    async showBookSearchModal(options = {}) {
+        await this.loadSearchSources();
+        const container = this.openModalContainer();
+        const heading = options.heading || 'Add New Book';
+        const intro = options.intro || 'Search a catalog to autofill details, or use manual entry.';
+        const showManualEntry = options.showManualEntry !== false;
+        const cancelLabel = options.cancelLabel || 'Cancel';
+        const cancelHandler = options.cancelHandler || 'app.hideForm()';
+        this.activeBookSearchMode = options.mode || 'add';
+        if (this.activeBookSearchMode === 'add') {
+            this.searchEditBookId = null;
+        }
+        const searchState = this.bookSearchState;
+        const isbnValue = this.escapeHtml(searchState.isbn || '');
+        const titleValue = this.escapeHtml(searchState.title || '');
+        const authorValue = this.escapeHtml(searchState.author || '');
+        const availableSourceIds = this.getAvailableSourceIds();
+        const sourceValue = availableSourceIds.includes(searchState.source)
+            ? searchState.source
+            : (availableSourceIds[0] || 'openlibrary');
+        const sourceOptions = this.getSearchSourceOptions(sourceValue);
+
+        container.innerHTML = `
+            <div class="form-container book-search-container">
+                <h2>${heading}</h2>
+                <p class="search-intro">${intro}</p>
+                <div class="search-accordion">
+                    <button type="button" class="accordion-toggle" onclick="app.toggleSearchAccordion('search')">
+                        <span>Search</span>
+                        <span class="accordion-indicator" id="search-accordion-indicator">−</span>
+                    </button>
+                    <div id="search-accordion-panel" class="accordion-panel open">
+                        <form id="book-search-form" onsubmit="event.preventDefault(); app.runBookSearch(this); return false;">
+                            <div class="form-group">
+                                <label>ISBN</label>
+                                <input type="text" name="isbn" placeholder="9780143127741" value="${isbnValue}">
+                            </div>
+                            <div class="form-group">
+                                <label>Title</label>
+                                <input type="text" name="title" placeholder="Book title" value="${titleValue}">
+                            </div>
+                            <div class="form-group">
+                                <label>Author</label>
+                                <input type="text" name="author" placeholder="Author name" value="${authorValue}">
+                            </div>
+                            <div class="form-group">
+                                <label>Source</label>
+                                <select name="source">
+                                    ${sourceOptions}
+                                </select>
+                            </div>
+                            <div class="search-actions">
+                                <button type="submit" class="btn btn-primary">Search</button>
+                                <button type="button" class="btn btn-secondary" onclick="app.clearBookSearchResults()">Clear Results</button>
+                                ${showManualEntry ? '<button type="button" class="btn btn-secondary" onclick="app.showAddBookForm()">Use Manual Entry</button>' : ''}
+                                <button type="button" class="btn btn-secondary" onclick="${cancelHandler}">${cancelLabel}</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+                <div class="results-accordion">
+                    <button type="button" class="accordion-toggle" onclick="app.toggleSearchAccordion('results')">
+                        <span>Results</span>
+                        <span class="accordion-indicator" id="results-accordion-indicator">+</span>
+                    </button>
+                    <div id="results-accordion-panel" class="accordion-panel">
+                        <div id="book-search-status" class="search-status"></div>
+                        <div id="book-search-results" class="search-results"></div>
+                    </div>
+                </div>
+            </div>
+        `;
+
+        const status = document.getElementById('book-search-status');
+        const results = document.getElementById('book-search-results');
+        if (status) {
+            status.textContent = this.bookSearchStatusText;
+        }
+        if (results) {
+            results.innerHTML = this.bookSearchResults.length
+                ? this.renderBookSearchResults(this.bookSearchResults)
+                : '';
+        }
+
+        const openSection = this.bookSearchResults.length ? this.bookSearchOpenSection : 'search';
+        this.setSearchAccordionState(openSection);
+    }
+
+    showMediaTypeSelector() {
+        const container = this.openModalContainer();
+        container.innerHTML = `
+            <div class="form-container media-type-selector">
+                <h2>Add New Item</h2>
+                <p>Select the type of media you want to add:</p>
+
+                <div class="media-type-options">
+                    <button class="media-type-button" onclick="app.selectMediaType('book')">
+                        <div class="media-icon">📚</div>
+                        <div class="media-label">Book</div>
+                    </button>
+                    <button class="media-type-button" onclick="app.selectMediaType('comic')">
+                        <div class="media-icon">📖</div>
+                        <div class="media-label">Comic / Manga</div>
+                    </button>
+                    <button class="media-type-button" onclick="app.selectMediaType('movie')">
+                        <div class="media-icon">🎬</div>
+                        <div class="media-label">Movie</div>
+                    </button>
+                    <button class="media-type-button" onclick="app.selectMediaType('game')">
+                        <div class="media-icon">🎮</div>
+                        <div class="media-label">Video Game</div>
+                    </button>
+                    <button class="media-type-button" onclick="app.selectMediaType('music')">
+                        <div class="media-icon">🎵</div>
+                        <div class="media-label">Music</div>
+                    </button>
+                    <button class="media-type-button" onclick="app.selectMediaType('board_game')">
+                        <div class="media-icon">🎲</div>
+                        <div class="media-label">Board Game</div>
+                    </button>
+                </div>
+
+                <div class="form-actions">
+                    <button type="button" class="btn btn-secondary" onclick="app.hideForm()">Cancel</button>
+                </div>
+            </div>
+        `;
+    }
+
+    selectMediaType(mediaType) {
+        // Store selected media type for the new item
+        this.newItemMediaType = mediaType;
+
+        // For books, show the search modal (existing workflow)
+        if (mediaType === 'book') {
+            this.showAddBookSearch();
+        } else {
+            // For other media types, go directly to manual form
+            this.showAddItemForm(mediaType);
+        }
+    }
+
+    async showAddBookSearch() {
+        this.activeBookSearchMode = 'add';
+        await this.showBookSearchModal({
+            mode: 'add',
+            heading: 'Add New Book',
+            intro: 'Search a catalog to autofill details, or use manual entry.',
+            showManualEntry: true,
+            cancelLabel: 'Cancel',
+            cancelHandler: 'app.hideForm()'
+        });
+    }
+
+    async showEditBookSearch(bookId) {
+        // Existing books always use saved, revision-checked proposals. Keep the
+        // edit form underneath so cancelling a review preserves its draft.
+        await catalogEnrichment.open(bookId);
+    }
+
+    async syncReviewedMetadata(item, proposal, form) {
+        if (!form?.isConnected || this.editingBookId !== item.id) return;
+        const fields = Object.keys(proposal.after || {}).filter(field => !field.startsWith('_'));
+        const roleAliases = {authors: 'author', translators: 'translator', illustrators: 'illustrator', editors: 'editor', cover_artists: 'cover_artist'};
+        const changedRoles = new Set(fields.filter(field => roleAliases[field]).map(field => roleAliases[field]));
+        for (const input of form.querySelectorAll('[name]')) {
+            const field = input.name.replace(/^meta_/, '');
+            if (fields.includes(field)) input.value = item[field] ?? '';
+        }
+        if (changedRoles.size) {
+            const response = await catalogClient.fetch(`${API_BASE}/items/${item.id}/people`);
+            if (!response.ok) throw new Error('Saved metadata, but could not refresh contributors in the edit form. Reopen the editor before saving.');
+            const contributors = await response.json();
+            await this.loadPeopleOnly();
+            if (!form.isConnected || this.editingBookId !== item.id) return;
+            const accepted = contributors.filter(person => changedRoles.has(person.role_type));
+            if (form.id === 'edit-item-form') {
+                this.originalContributorsForEdit = contributors.map(person => ({...person}));
+                this.pendingContributorsForEdit = [
+                    ...this.pendingContributorsForEdit.filter(person => !changedRoles.has(person.role_type)),
+                    ...accepted.map(person => ({...person}))
+                ];
+                this.displayContributorsForEdit();
+            } else if (changedRoles.has('author')) {
+                const authors = contributors.filter(person => person.role_type === 'author');
+                this.originalAuthorsForEdit = authors.map(person => person.person_id);
+                this.pendingAuthorsForEdit = [...this.originalAuthorsForEdit];
+                this.displayBookAuthorsEditable(item.id, null);
+            }
+        }
+    }
+
+    prefillSearchStateFromEdit(bookId) {
+        const editForm = document.getElementById('edit-item-form') || document.getElementById('edit-book-form');
+        const titleValue = editForm?.querySelector('input[name="title"]')?.value || '';
+        const isbnValue = editForm?.querySelector('input[name="isbn"]')?.value || '';
+        const authorValue = this.getEditAuthorNamesForSearch(bookId);
+        const sourceValue = this.bookSearchState.source || 'openlibrary';
+        this.bookSearchState = {
+            isbn: isbnValue.trim(),
+            title: titleValue.trim(),
+            author: authorValue.trim(),
+            source: sourceValue
+        };
+    }
+
+    getEditAuthorNamesForSearch(bookId) {
+        if (Array.isArray(this.pendingContributorsForEdit) && this.pendingContributorsForEdit.length > 0) {
+            const names = this.pendingContributorsForEdit
+                .filter(item => item.role_type === 'author')
+                .map(item => this.people.find(person => person.id === item.person_id))
+                .filter(Boolean)
+                .map(person => person.name);
+            if (names.length > 0) return names.join(', ');
+        }
+        if (Array.isArray(this.pendingAuthorsForEdit) && this.pendingAuthorsForEdit.length > 0) {
+            const names = this.pendingAuthorsForEdit
+                .map(id => this.people.find(person => person.id === id))
+                .filter(Boolean)
+                .map(person => person.name);
+            if (names.length > 0) {
+                return names.join(', ');
+            }
+        }
+
+        const book = this.books.find(item => item.id === bookId);
+        if (book && book.authors) {
+            return String(book.authors);
+        }
+
+        return '';
+    }
+
+    async loadSearchSources() {
+        if (this.searchSources) {
+            return;
+        }
+
+        try {
+            const response = await catalogClient.fetch(`${API_BASE}/book-search/sources`);
+            if (!response.ok) {
+                throw new Error('Failed to load sources');
+            }
+            const data = await response.json();
+            this.searchSources = Array.isArray(data) ? data : null;
+        } catch (error) {
+            this.searchSources = null;
+        }
+    }
+
+    getAvailableSourceIds() {
+        if (!this.searchSources) {
+            return ['openlibrary', 'mokka'];
+        }
+        return this.searchSources
+            .filter(source => source.available)
+            .map(source => source.id);
+    }
+
+    getSearchSourceOptions(selectedSource) {
+        if (!this.searchSources) {
+            return `
+                <option value="openlibrary" ${selectedSource === 'openlibrary' ? 'selected' : ''}>Open Library</option>
+                <option value="mokka" ${selectedSource === 'mokka' ? 'selected' : ''}>MOKKA (Z39.50)</option>
+            `;
+        }
+
+        return this.searchSources
+            .filter(source => source.available)
+            .map(source => {
+                const selected = source.id === selectedSource ? 'selected' : '';
+                const label = this.escapeHtml(source.label || source.id);
+                return `<option value="${this.escapeHtml(source.id)}" ${selected}>${label}</option>`;
+            })
+            .join('');
+    }
+
+    decodeBase64Utf8(value) {
+        if (!value) return '';
+        const bytes = Uint8Array.from(atob(value), char => char.charCodeAt(0));
+        return new TextDecoder('utf-8').decode(bytes);
+    }
+
+    async runBookSearch(form) {
+        const data = new FormData(form);
+        const isbn = (data.get('isbn') || '').trim();
+        const title = (data.get('title') || '').trim();
+        const author = (data.get('author') || '').trim();
+        const source = data.get('source') || 'openlibrary';
+
+        const status = document.getElementById('book-search-status');
+        const resultsContainer = document.getElementById('book-search-results');
+
+        if (!isbn && !title && !author) {
+            status.textContent = 'Enter ISBN or Title/Author to search.';
+            resultsContainer.innerHTML = '';
+            this.bookSearchStatusText = status.textContent;
+            this.bookSearchOpenSection = 'search';
+            return;
+        }
+
+        const availableSourceIds = this.getAvailableSourceIds();
+        if (!availableSourceIds.includes(source)) {
+            status.textContent = 'This source is not available. Please select a different source.';
+            resultsContainer.innerHTML = '';
+            this.bookSearchStatusText = status.textContent;
+            this.bookSearchOpenSection = 'search';
+            return;
+        }
+
+        status.textContent = 'Searching...';
+        resultsContainer.innerHTML = '';
+
+        const params = new URLSearchParams();
+        if (isbn) params.append('isbn', isbn);
+        if (title) params.append('title', title);
+        if (author) params.append('author', author);
+        params.append('source', source);
+
+        try {
+            const requestUrl = `${API_BASE}/book-search?${params.toString()}`;
+            if (source === 'mokka') {
+                console.info('[book-search] MOKKA request', { isbn, title, author, url: requestUrl });
+            }
+            const response = await catalogClient.fetch(requestUrl);
+            if (!response.ok) {
+                const errorData = await response.json();
+                status.textContent = errorData.detail || 'Search failed.';
+                this.bookSearchStatusText = status.textContent;
+                return;
+            }
+
+            if (source === 'mokka') {
+                const debugHeader = response.headers.get('X-Mokka-Queries-Base64');
+                if (debugHeader) {
+                    const decoded = this.decodeBase64Utf8(debugHeader);
+                    try {
+                        const parsed = JSON.parse(decoded);
+                        console.info('[book-search] MOKKA queries', parsed);
+                    } catch (error) {
+                        console.info('[book-search] MOKKA queries (raw)', decoded);
+                    }
+                }
+            }
+
+            const results = await response.json();
+            this.bookSearchResults = results;
+            status.textContent = results.length ? `Found ${results.length} result(s).` : 'No results found.';
+            resultsContainer.innerHTML = this.renderBookSearchResults(results);
+            this.bookSearchStatusText = status.textContent;
+            this.bookSearchState = { isbn, title, author, source };
+            this.bookSearchOpenSection = 'results';
+            this.setSearchAccordionState('results');
+        } catch (error) {
+            console.error('Search error:', error);
+            status.textContent = 'Search failed. Check your connection and try again.';
+            this.bookSearchStatusText = status.textContent;
+        }
+    }
+
+    renderBookSearchResults(results) {
+        if (!results.length) {
+            return '<p class="search-empty">No matches found. Try ISBN or refine the title/author.</p>';
+        }
+
+        return results.map((result, index) => {
+            const title = this.escapeHtml(result.title || 'Untitled');
+            const subtitle = result.subtitle ? `<div class="search-subtitle">${this.escapeHtml(result.subtitle)}</div>` : '';
+            const authors = result.authors && result.authors.length ? this.escapeHtml(result.authors.join(', ')) : 'Unknown author';
+            const year = result.publication_year ? `(${this.escapeHtml(result.publication_year)})` : '';
+            const isbn = result.isbn ? this.escapeHtml(result.isbn) : 'N/A';
+            const publisher = result.publisher ? this.escapeHtml(result.publisher) : '';
+            const series = result.series ? this.escapeHtml(result.series) : '';
+            const language = result.language ? this.escapeHtml(result.language) : '';
+            const grounded = result.source === 'gemini'
+                ? `Grounded: ${result.search_grounded ? 'Yes' : 'No'}`
+                : '';
+            const extraMeta = [publisher && `Publisher: ${publisher}`, series && `Series: ${series}`, language && `Lang: ${language}`]
+                .filter(Boolean)
+                .map(item => `<div class="search-meta-line">${item}</div>`)
+                .join('');
+            const coverUrl = this.safeExternalUrl(result.cover_url);
+            const cover = coverUrl ? `<img src="${this.escapeHtml(coverUrl)}" alt="Cover" class="search-cover-img" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : '<div class="search-cover-placeholder">No Cover</div>';
+
+            return `
+                <div class="search-card">
+                    <div class="search-cover">
+                        ${cover}
+                    </div>
+                    <div class="search-meta">
+                        <div class="search-title">${title} ${year}</div>
+                        ${subtitle}
+                        <div class="search-authors">${authors}</div>
+                        <div class="search-isbn">ISBN: ${isbn}</div>
+                        ${extraMeta}
+                        ${grounded ? `<div class="search-meta-line">${grounded}</div>` : ''}
+                        <div class="search-source">Source: ${this.escapeHtml(result.source || 'unknown')}</div>
+                    </div>
+                    <div class="search-select">
+                        <button type="button" class="btn btn-primary btn-small" onclick="app.applySearchResult(${index})">Use This Book</button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    async applySearchResult(index) {
+        const result = this.bookSearchResults[index];
+        if (!result) return;
+
+        if (this.activeBookSearchMode === 'edit') {
+            this.showEditBookApplyDialog(result);
+            return;
+        }
+
+        const status = document.getElementById('book-search-status');
+        if (status) {
+            status.textContent = 'Preparing selection...';
+        }
+
+        await this.loadPeopleOnly();
+        this.pendingAuthors = [];
+
+        if (result.authors && result.authors.length) {
+            const authorIds = await this.ensurePeopleByNames(result.authors);
+            this.pendingAuthors = authorIds.map(id => ({ person_id: id, role_type: 'author' }));
+        }
+
+        let coverPath = null;
+        if (result.cover_url) {
+            coverPath = await this.importCoverFromSearch(result.cover_url);
+        }
+
+        this.lastAutofillData = {
+            ...result,
+            cover_path: coverPath
+        };
+
+        this.showAddBookForm(this.lastAutofillData);
+    }
+
+    showEditBookApplyDialog(result) {
+        const container = this.openModalContainer();
+        this.pendingSearchApplyResult = result;
+        const currentValues = this.editSearchSnapshot || this.getEditFormSnapshot(null);
+
+        const title = this.escapeHtml(result.title || 'Untitled');
+        const authors = result.authors && result.authors.length
+            ? this.escapeHtml(result.authors.join(', '))
+            : 'Unknown author';
+        const isbn = result.isbn ? this.escapeHtml(result.isbn) : 'N/A';
+        const year = result.publication_year ? this.escapeHtml(result.publication_year) : 'N/A';
+        const sourceLabel = this.escapeHtml(result.source || 'external source');
+        const coverUrl = this.safeExternalUrl(result.cover_url);
+        const coverPreview = coverUrl
+            ? `<img src="${this.escapeHtml(coverUrl)}" alt="Cover" class="search-cover-img" referrerpolicy="no-referrer" onerror="this.style.display='none'">`
+            : '<div class="search-cover-placeholder">No Cover</div>';
+
+        const fieldRows = [];
+        const pushField = (key, label, incomingValue, currentValue) => {
+            fieldRows.push(`
+                <label class="apply-field">
+                    <input type="checkbox" name="apply_field" value="${key}" checked>
+                    <span class="apply-field-label">${label}</span>
+                    <span class="apply-field-current">${this.escapeHtml(currentValue || '—')}</span>
+                    <span class="apply-field-incoming">${this.escapeHtml(incomingValue)}</span>
+                </label>
+            `);
+        };
+
+        if (result.title) pushField('title', 'Title', result.title, currentValues.title);
+        if (result.subtitle) pushField('subtitle', 'Subtitle', result.subtitle, currentValues.subtitle);
+        if (result.authors && result.authors.length) {
+            pushField('authors', 'Authors', result.authors.join(', '), currentValues.authors);
+        }
+        if (result.isbn) pushField('isbn', 'ISBN', result.isbn, currentValues.isbn);
+        if (result.publication_year) {
+            pushField('publication_year', 'Publication Year', String(result.publication_year), currentValues.publication_year);
+        }
+        if (result.publisher) pushField('publisher', 'Publisher', result.publisher, currentValues.publisher);
+        if (result.language) pushField('language', 'Language', result.language, currentValues.language);
+        if (result.genre) pushField('genre', 'Genre', result.genre, currentValues.genre);
+        if (result.series) pushField('series', 'Series', result.series, currentValues.series);
+        if (result.issue_no) pushField('issue_no', 'Issue No.', result.issue_no, currentValues.issue_no);
+        if (result.edition) pushField('edition', 'Edition', result.edition, currentValues.edition);
+        if (result.format) pushField('format', 'Format', result.format, currentValues.format);
+        if (result.pages) pushField('pages', 'Page Count', String(result.pages), currentValues.pages);
+        if (result.printed_by) pushField('printed_by', 'Printed By', result.printed_by, currentValues.printed_by);
+        if (result.original_title) pushField('original_title', 'Original Title', result.original_title, currentValues.original_title);
+        if (result.original_subtitle) pushField('original_subtitle', 'Original Subtitle', result.original_subtitle, currentValues.original_subtitle);
+        if (result.original_publisher) pushField('original_publisher', 'Original Publisher', result.original_publisher, currentValues.original_publisher);
+        if (result.original_publish_date) {
+            pushField('original_publish_date', 'Original Publish Date', result.original_publish_date, currentValues.original_publish_date);
+        }
+        if (result.original_country) pushField('original_country', 'Original Country', result.original_country, currentValues.original_country);
+        if (result.original_language) pushField('original_language', 'Original Language', result.original_language, currentValues.original_language);
+        if (result.width) pushField('width', 'Width', result.width, currentValues.width);
+        if (result.height) pushField('height', 'Height', result.height, currentValues.height);
+        if (result.extras) pushField('extras', 'Extras', result.extras, currentValues.extras);
+        if (result.links && result.links.length) {
+            pushField('links', 'Links', result.links.join(', '), currentValues.links);
+        }
+        if (result.cover_url) {
+            const currentCoverLabel = currentValues.cover ? 'Existing cover' : 'No cover';
+            pushField('cover', 'Cover', 'Replace cover image', currentCoverLabel);
+        }
+
+        const fieldContent = fieldRows.length
+            ? fieldRows.join('')
+            : '<p class="search-empty">No fields available to apply for this result.</p>';
+        const applyDisabled = fieldRows.length === 0 ? 'disabled' : '';
+
+        container.innerHTML = `
+            <div class="form-container book-search-apply">
+                <h2>Apply Metadata</h2>
+                <p class="apply-warning">Selected fields will overwrite your current edits.</p>
+                <div class="apply-preview">
+                    <div class="apply-cover">${coverPreview}</div>
+                    <div class="apply-preview-meta">
+                        <div class="apply-title">${title}</div>
+                        <div class="apply-authors">${authors}</div>
+                        <div class="apply-isbn">ISBN: ${isbn}</div>
+                        <div class="apply-year">Year: ${year}</div>
+                        <div class="apply-source">Source: ${sourceLabel}</div>
+                    </div>
+                </div>
+                <form id="book-search-apply-form" onsubmit="event.preventDefault(); app.applySearchSelectionToEdit(); return false;">
+                    <label class="apply-only-empty">
+                        <input type="checkbox" name="apply_only_empty">
+                        Apply only empty fields
+                    </label>
+                    <div class="apply-field-header">
+                        <span></span>
+                        <span>Field</span>
+                        <span>Current</span>
+                        <span>Incoming</span>
+                    </div>
+                    <div class="apply-fields">
+                        ${fieldContent}
+                    </div>
+                    <div class="form-actions">
+                        <button type="button" class="btn btn-secondary" onclick="app.showEditBookSearch(${Number(this.searchEditBookId)})">Back to Results</button>
+                        <button type="submit" class="btn btn-primary" ${applyDisabled}>Apply Selected Fields</button>
+                        <button type="button" class="btn btn-secondary" onclick="app.hideForm()">Cancel</button>
+                    </div>
+                </form>
+            </div>
+        `;
+
+    }
+
+    async applySearchSelectionToEdit() {
+        const result = this.pendingSearchApplyResult;
+        const form = document.getElementById('book-search-apply-form');
+        const editForm = await this.ensureEditFormVisible(this.searchEditBookId);
+        if (!result || !form || !editForm) {
+            this.hideForm();
+            return;
+        }
+
+        if (this.editSearchSnapshot) {
+            this.restoreEditFormSnapshot(this.editSearchSnapshot, editForm);
+        }
+
+        const applyOnlyEmpty = !!form.querySelector('input[name="apply_only_empty"]')?.checked;
+        const selectedFields = Array.from(form.querySelectorAll('input[name="apply_field"]:checked'))
+            .map(input => input.value);
+        const selectedSet = new Set(selectedFields);
+
+        const setFieldValue = (fieldName, value) => {
+            const input = editForm.querySelector(`[name="${fieldName}"]`);
+            if (!input) return;
+            const currentValue = (input.value || '').trim();
+            if (applyOnlyEmpty && currentValue) return;
+            input.value = value ?? '';
+        };
+
+        if (selectedSet.has('title')) setFieldValue('title', result.title || '');
+        if (selectedSet.has('subtitle')) setFieldValue('subtitle', result.subtitle || '');
+        if (selectedSet.has('isbn')) setFieldValue('isbn', result.isbn || '');
+        if (selectedSet.has('publication_year')) setFieldValue('publication_year', result.publication_year || '');
+        if (selectedSet.has('publisher')) setFieldValue('publisher', result.publisher || '');
+        if (selectedSet.has('language')) setFieldValue('language', result.language || '');
+        if (selectedSet.has('genre')) setFieldValue('genre', result.genre || '');
+        if (selectedSet.has('series')) setFieldValue('series', result.series || '');
+        if (selectedSet.has('issue_no')) setFieldValue('issue_no', result.issue_no || '');
+        if (selectedSet.has('edition')) setFieldValue('edition', result.edition || '');
+        if (selectedSet.has('format')) setFieldValue('format', result.format || '');
+        if (selectedSet.has('pages')) setFieldValue('pages', result.pages || '');
+        if (selectedSet.has('printed_by')) setFieldValue('printed_by', result.printed_by || '');
+        if (selectedSet.has('original_title')) setFieldValue('original_title', result.original_title || '');
+        if (selectedSet.has('original_subtitle')) setFieldValue('original_subtitle', result.original_subtitle || '');
+        if (selectedSet.has('original_publisher')) setFieldValue('original_publisher', result.original_publisher || '');
+        if (selectedSet.has('original_publish_date')) {
+            setFieldValue('original_publish_date', result.original_publish_date || '');
+        }
+        if (selectedSet.has('original_country')) setFieldValue('original_country', result.original_country || '');
+        if (selectedSet.has('original_language')) setFieldValue('original_language', result.original_language || '');
+        if (selectedSet.has('width')) setFieldValue('width', result.width || '');
+        if (selectedSet.has('height')) setFieldValue('height', result.height || '');
+        if (selectedSet.has('extras')) setFieldValue('extras', result.extras || '');
+        if (selectedSet.has('links')) {
+            const linksValue = Array.isArray(result.links) ? JSON.stringify(result.links) : '';
+            setFieldValue('links', linksValue);
+        }
+
+        if (selectedSet.has('authors') && result.authors) {
+            const authorList = Array.isArray(result.authors)
+                ? result.authors
+                : String(result.authors).split(',').map(name => name.trim()).filter(Boolean);
+            const usesGenericContributors = editForm.id === 'edit-item-form';
+            const currentAuthorCount = usesGenericContributors
+                ? this.pendingContributorsForEdit.filter(item => item.role_type === 'author').length
+                : this.pendingAuthorsForEdit.length;
+            if (authorList.length && (!applyOnlyEmpty || currentAuthorCount === 0)) {
+                const authorIds = await this.ensurePeopleByNames(authorList);
+                if (usesGenericContributors) {
+                    const nonAuthors = this.pendingContributorsForEdit.filter(item => item.role_type !== 'author');
+                    this.pendingContributorsForEdit = [
+                        ...nonAuthors,
+                        ...authorIds.map(personId => ({
+                            person_id: personId,
+                            role_type: 'author',
+                            character_name: null
+                        }))
+                    ];
+                    this.displayContributorsForEdit();
+                } else {
+                    if (!this.originalAuthorsForEdit && this.editSearchSnapshot?.authorIds) {
+                        this.originalAuthorsForEdit = [...this.editSearchSnapshot.authorIds];
+                    }
+                    this.pendingAuthorsForEdit = [...authorIds];
+                    this.displayBookAuthorsEditable(this.searchEditBookId, null);
+                }
+            }
+        }
+
+        if (selectedSet.has('cover') && result.cover_url) {
+            const hasExistingCover = this.hasExistingEditCover(editForm);
+            if (!applyOnlyEmpty || !hasExistingCover) {
+                const coverPath = await this.importCoverFromSearch(result.cover_url);
+                if (coverPath) {
+                    this.pendingImportedCoverPathEdit = coverPath;
+                    this.pendingEditCoverFile = null;
+                    this.pendingCoverRemoval = false;
+                    this.setImportedCoverPreviewForEdit(coverPath);
+                }
+            }
+        }
+
+        if (result.source) {
+            this.setEditAutofillBanner(result.source);
+        }
+
+        this.pendingSearchApplyResult = null;
+        this.editSearchSnapshot = null;
+    }
+
+    async ensureEditFormVisible(bookId) {
+        const existing = document.getElementById('edit-item-form') || document.getElementById('edit-book-form');
+        if (existing) return existing;
+
+        if (!bookId) return null;
+        await this.startEditItem(bookId);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        return document.getElementById('edit-item-form') || document.getElementById('edit-book-form');
+    }
+
+    hasExistingEditCover(editForm) {
+        if (!editForm) {
+            return false;
+        }
+        if (this.pendingEditCoverFile || this.pendingImportedCoverPathEdit) {
+            return true;
+        }
+
+        const coversInput = editForm.querySelector('input[name="covers"]');
+        const coversValue = (coversInput?.value || '').trim();
+        if (!coversValue) return false;
+        try {
+            const parsed = JSON.parse(coversValue);
+            return Array.isArray(parsed) && parsed.length > 0;
+        } catch (error) {
+            return true;
+        }
+    }
+
+    setImportedCoverPreviewForEdit(coverPath) {
+        if (!coverPath) return;
+
+        const coversInput = document.querySelector('#edit-book-form input[name="covers"]');
+        if (coversInput) {
+            coversInput.value = JSON.stringify([coverPath]);
+        }
+
+        const container = document.getElementById('current-covers');
+        if (container) {
+            container.innerHTML = `
+                <h4>Imported Cover</h4>
+                <div class="cover-preview">
+                    <img data-catalog-media="${this.escapeHtml(coverPath)}" alt="Imported cover" class="cover-preview-img">
+                    <button type="button" class="btn btn-danger btn-sm" onclick="app.clearImportedCoverForEdit()">Remove</button>
+                </div>
+                <p class="help-text">Cover will be applied when you save the book.</p>
+            `;
+        }
+    }
+
+    clearImportedCoverForEdit() {
+        this.pendingImportedCoverPathEdit = null;
+        const coversInput = document.querySelector('#edit-book-form input[name="covers"]');
+        if (coversInput) {
+            const book = this.books.find(item => item.id === this.editingBookId);
+            coversInput.value = book?.covers || '';
+        }
+        const bookId = this.editingBookId;
+        if (bookId) {
+            const book = this.books.find(item => item.id === bookId);
+            if (book) {
+                document.getElementById('current-covers').innerHTML = this.renderCurrentCovers(book);
+            }
+        }
+    }
+
+    setEditAutofillBanner(sourceLabel) {
+        this.editAutofillSourceLabel = sourceLabel;
+        const banner = document.getElementById('edit-autofill-banner');
+        if (banner) {
+            banner.innerHTML = sourceLabel
+                ? `<div class="autofill-banner">Autofilled from ${this.escapeHtml(sourceLabel)}. Review changes before saving.</div>`
+                : '';
+        }
+    }
+
+    clearBookSearchResults() {
+        this.bookSearchResults = [];
+        this.bookSearchStatusText = '';
+        this.bookSearchOpenSection = 'search';
+        const status = document.getElementById('book-search-status');
+        const results = document.getElementById('book-search-results');
+        if (status) {
+            status.textContent = '';
+        }
+        if (results) {
+            results.innerHTML = '';
+        }
+    }
+
+    toggleSearchAccordion(section) {
+        if (section === 'search') {
+            this.setSearchAccordionState('search');
+        } else {
+            this.setSearchAccordionState('results');
+        }
+    }
+
+    setSearchAccordionState(openSection) {
+        const searchPanel = document.getElementById('search-accordion-panel');
+        const resultsPanel = document.getElementById('results-accordion-panel');
+        const searchIndicator = document.getElementById('search-accordion-indicator');
+        const resultsIndicator = document.getElementById('results-accordion-indicator');
+
+        if (!searchPanel || !resultsPanel) return;
+
+        const openSearch = openSection === 'search';
+        searchPanel.classList.toggle('open', openSearch);
+        resultsPanel.classList.toggle('open', !openSearch);
+
+        if (searchIndicator) searchIndicator.textContent = openSearch ? '−' : '+';
+        if (resultsIndicator) resultsIndicator.textContent = openSearch ? '+' : '−';
+        this.bookSearchOpenSection = openSearch ? 'search' : 'results';
+    }
+
+    async ensurePeopleByNames(names) {
+        const authorIds = [];
+        for (const name of names) {
+            const trimmed = (name || '').trim();
+            if (!trimmed) continue;
+
+            let person = this.people.find(p => p.name.toLowerCase() === trimmed.toLowerCase());
+            if (!person) {
+                try {
+                    const response = await catalogClient.fetch(`${API_BASE}/people`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name: trimmed })
+                    });
+                    if (response.ok) {
+                        person = await response.json();
+                        this.people.push(person);
+                    }
+                } catch (error) {
+                    console.error('Error creating person:', error);
+                }
+            }
+
+            if (person) {
+                authorIds.push(person.id);
+            }
+        }
+        return authorIds;
+    }
+
+    async importCoverFromSearch(coverUrl) {
+        try {
+            const response = await catalogClient.fetch(`${API_BASE}/book-search/cover`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ cover_url: coverUrl })
+            });
+
+            if (!response.ok) {
+                return null;
+            }
+
+            const payload = await response.json();
+            return payload.cover_path || null;
+        } catch (error) {
+            console.error('Error importing cover:', error);
+            return null;
+        }
+    }
+
+    setImportedCoverPreview(coverPath) {
+        if (!coverPath) return;
+        this.pendingImportedCoverPath = coverPath;
+
+        const coversInput = document.querySelector('#book-form input[name="covers"]');
+        if (coversInput) {
+            coversInput.value = JSON.stringify([coverPath]);
+        }
+
+        const container = document.getElementById('new-book-current-covers');
+        if (container) {
+            container.innerHTML = `
+                <h4>Imported Cover</h4>
+                <div class="cover-preview">
+                    <img data-catalog-media="${this.escapeHtml(coverPath)}" alt="Imported cover" class="cover-preview-img">
+                    <button type="button" class="btn btn-danger btn-sm" onclick="app.clearImportedCover()">Remove</button>
+                </div>
+            `;
+        }
+    }
+
+    clearImportedCover() {
+        this.pendingImportedCoverPath = null;
+        const coversInput = document.querySelector('#book-form input[name="covers"]');
+        if (coversInput) {
+            coversInput.value = '';
+        }
+        const container = document.getElementById('new-book-current-covers');
+        if (container) {
+            container.innerHTML = '<p class="no-covers">No cover image selected yet.</p>';
+        }
+    }
+
+    safeExternalUrl(value) {
+        if (typeof value !== 'string' || !/^https?:\/\//i.test(value)) return '';
+        try {
+            const url = new URL(value);
+            if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return '';
+            return url.href;
+        } catch {
+            return '';
+        }
+    }
+
+    escapeHtml(value) {
+        const text = String(value ?? '');
+        return text
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
+    }
+
+    getEditFormSnapshot(editForm) {
+        const form = editForm || document.getElementById('edit-item-form') || document.getElementById('edit-book-form');
+        const readValue = (name) => {
+            if (!form) return '';
+            const input = form.querySelector(`[name="${name}"]`);
+            return (input?.value || '').trim();
+        };
+
+        const authorIds = form?.id === 'edit-item-form'
+            ? this.pendingContributorsForEdit.filter(item => item.role_type === 'author').map(item => item.person_id)
+            : this.pendingAuthorsForEdit;
+        const authors = authorIds
+            .map(id => this.people.find(person => person.id === id))
+            .filter(Boolean)
+            .map(person => person.name)
+            .join(', ');
+
+        return {
+            title: readValue('title'),
+            subtitle: readValue('subtitle'),
+            authors: authors || readValue('authors'),
+            authorIds: [...authorIds],
+            isbn: readValue('isbn'),
+            publication_year: readValue('publication_year'),
+            publisher: readValue('publisher'),
+            language: readValue('language'),
+            genre: readValue('genre'),
+            series: readValue('series'),
+            issue_no: readValue('issue_no'),
+            edition: readValue('edition'),
+            format: readValue('format'),
+            pages: readValue('pages'),
+            printed_by: readValue('printed_by'),
+            original_title: readValue('original_title'),
+            original_subtitle: readValue('original_subtitle'),
+            original_publisher: readValue('original_publisher'),
+            original_publish_date: readValue('original_publish_date'),
+            original_country: readValue('original_country'),
+            original_language: readValue('original_language'),
+            width: readValue('width'),
+            height: readValue('height'),
+            extras: readValue('extras'),
+            links: readValue('links'),
+            cover: this.hasExistingEditCover(form)
+        };
+    }
+
+    restoreEditFormSnapshot(snapshot, editForm) {
+        if (!snapshot || !editForm) return;
+
+        const applyValue = (name, value) => {
+            const input = editForm.querySelector(`[name="${name}"]`);
+            if (!input) return;
+            input.value = value || '';
+        };
+
+        applyValue('title', snapshot.title);
+        applyValue('subtitle', snapshot.subtitle);
+        applyValue('isbn', snapshot.isbn);
+        applyValue('publication_year', snapshot.publication_year);
+        applyValue('publisher', snapshot.publisher);
+        applyValue('language', snapshot.language);
+        applyValue('genre', snapshot.genre);
+        applyValue('series', snapshot.series);
+        applyValue('issue_no', snapshot.issue_no);
+        applyValue('edition', snapshot.edition);
+        applyValue('format', snapshot.format);
+        applyValue('pages', snapshot.pages);
+        applyValue('printed_by', snapshot.printed_by);
+        applyValue('original_title', snapshot.original_title);
+        applyValue('original_subtitle', snapshot.original_subtitle);
+        applyValue('original_publisher', snapshot.original_publisher);
+        applyValue('original_publish_date', snapshot.original_publish_date);
+        applyValue('original_country', snapshot.original_country);
+        applyValue('original_language', snapshot.original_language);
+        applyValue('width', snapshot.width);
+        applyValue('height', snapshot.height);
+        applyValue('extras', snapshot.extras);
+        applyValue('links', snapshot.links);
+
+        if (Array.isArray(snapshot.authorIds)) {
+            if (editForm.id === 'edit-item-form') {
+                const nonAuthors = this.pendingContributorsForEdit.filter(item => item.role_type !== 'author');
+                this.pendingContributorsForEdit = [
+                    ...nonAuthors,
+                    ...snapshot.authorIds.map(personId => ({
+                        person_id: personId,
+                        role_type: 'author',
+                        character_name: null
+                    }))
+                ];
+                this.displayContributorsForEdit();
+            } else {
+                this.pendingAuthorsForEdit = [...snapshot.authorIds];
+                this.displayBookAuthorsEditable(this.searchEditBookId, null);
+            }
+        }
+    }
+
+    async showAddBookForm(prefill = null) {
+        if (this.people.length === 0) await this.loadPeopleOnly();
+        const searchForm = document.getElementById('book-search-form');
+        if (searchForm) {
+            const data = new FormData(searchForm);
+            this.bookSearchState = {
+                isbn: (data.get('isbn') || '').trim(),
+                title: (data.get('title') || '').trim(),
+                author: (data.get('author') || '').trim(),
+                source: data.get('source') || 'openlibrary'
+            };
+        }
+
+        const prefillData = prefill && Object.keys(prefill).length
+            ? prefill
+            : (this.lastAutofillData || {});
+        const container = this.openModalContainer();
+        const titleValue = this.escapeHtml(prefillData.title || '');
+        const subtitleValue = this.escapeHtml(prefillData.subtitle || '');
+        const isbnValue = this.escapeHtml(prefillData.isbn || '');
+        const publicationYearValue = this.escapeHtml(prefillData.publication_year || '');
+        const publisherValue = this.escapeHtml(prefillData.publisher || '');
+        const languageValue = this.escapeHtml(prefillData.language || '');
+        const sourceLabel = prefillData.source ? this.escapeHtml(prefillData.source) : '';
+        const sourceBanner = sourceLabel ? `<div class="autofill-banner">Autofilled from ${sourceLabel}. You can edit any field.</div>` : '';
+
+        if (!prefillData.authors || !prefillData.authors.length) {
+            this.pendingAuthors = [];
+        }
+
+        this.pendingAutofillSource = prefillData.source || null;
+        this.pendingCoverFile = null;
+        this.pendingImportedCoverPath = prefillData.cover_path || null;
+
+        container.innerHTML = `
+            <div class="form-container">
+                <h2>Add New Book</h2>
+                ${sourceBanner}
+
+                <!-- Tab Navigation -->
+                <div class="tabs">
+                    <button class="tab-button active" onclick="app.switchTab('main')">Main</button>
+                    <button class="tab-button" onclick="app.switchTab('details')">Details</button>
+                    <button class="tab-button" onclick="app.switchTab('personal')">Personal</button>
+                    <button class="tab-button" onclick="app.switchTab('credits')">Credits</button>
+                    <button class="tab-button" onclick="app.switchTab('plot-notes')">Plot & Notes</button>
+                    <button class="tab-button" onclick="app.switchTab('covers')">Covers</button>
+                    <button class="tab-button" onclick="app.switchTab('links')">Links</button>
+                </div>
+
+                <form id="book-form" onsubmit="event.preventDefault(); app.saveBook(this); return false;">
+
+                    <!-- Main Tab -->
+                    <div id="main-tab" class="tab-content active">
+                        <div class="form-group">
+                            <label>Title *</label>
+                            <input type="text" name="title" value="${titleValue}" required>
+                        </div>
+
+                        <div class="form-group">
+                            <label>Subtitle</label>
+                            <input type="text" name="subtitle" value="${subtitleValue}">
+                        </div>
+                        <div class="form-group">
+                            <label>ISBN</label>
+                            <input type="text" name="isbn" value="${isbnValue}">
+                        </div>
+                        <div class="form-group">
+                            <label>Publication Year</label>
+                            <input type="number" name="publication_year" value="${publicationYearValue}">
+                        </div>
+                        <div class="form-group">
+                            <label>Publisher</label>
+                            <input type="text" name="publisher" value="${publisherValue}">
+                        </div>
+                        <div class="form-group">
+                            <label>Language</label>
+                            <input type="text" name="language" value="${languageValue}">
+                        </div>
+                        <div class="form-group">
+                            <label>Country</label>
+                            <input type="text" name="country">
+                        </div>
+                        <div class="form-group">
+                            <label>Format</label>
+                            <input type="text" name="format" placeholder="e.g., Hardcover, Paperback">
+                        </div>
+                        <div class="form-group">
+                            <label>Page Count</label>
+                            <input type="number" name="pages">
+                        </div>
+                    </div>
+
+                    <!-- Details Tab -->
+                    <div id="details-tab" class="tab-content">
+                        <div class="form-group">
+                            <label>Genre</label>
+                            <input type="text" name="genre">
+                        </div>
+                        <div class="form-group">
+                            <label>Collection Status</label>
+                            <select name="collection_status">
+                                <option value="true" selected>In Collection</option>
+                                <option value="false">Not In Collection</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>Location</label>
+                            <input type="text" name="location">
+                        </div>
+                        <div class="form-group">
+                            <label>Quantity</label>
+                            <input type="number" name="quantity">
+                        </div>
+                        <div class="form-group">
+                            <label>Series</label>
+                            <input type="text" name="series">
+                        </div>
+                        <div class="form-group">
+                            <label>Issue No.</label>
+                            <input type="text" name="issue_no">
+                        </div>
+                        <div class="form-group">
+                            <label>Edition</label>
+                            <input type="text" name="edition">
+                        </div>
+                        <div class="form-group">
+                            <label>Printed By</label>
+                            <input type="text" name="printed_by">
+                        </div>
+                        <div class="form-group">
+                            <label>Width</label>
+                            <input type="text" name="width" placeholder="e.g., 8.5 in">
+                        </div>
+                        <div class="form-group">
+                            <label>Height</label>
+                            <input type="text" name="height" placeholder="e.g., 11 in">
+                        </div>
+                        <div class="form-group">
+                            <label>Original Title</label>
+                            <input type="text" name="original_title">
+                        </div>
+                        <div class="form-group">
+                            <label>Original Subtitle</label>
+                            <input type="text" name="original_subtitle">
+                        </div>
+                        <div class="form-group">
+                            <label>Original Publisher</label>
+                            <input type="text" name="original_publisher">
+                        </div>
+                        <div class="form-group">
+                            <label>Original Publish Date</label>
+                            <input type="date" name="original_publish_date">
+                        </div>
+                        <div class="form-group">
+                            <label>Original Country</label>
+                            <input type="text" name="original_country">
+                        </div>
+                        <div class="form-group">
+                            <label>Original Language</label>
+                            <input type="text" name="original_language">
+                        </div>
+                        <div class="form-group">
+                            <label>Extras</label>
+                            <textarea name="extras" rows="3"></textarea>
+                        </div>
+                        <h3>Audiobook Edition</h3>
+                        <div class="form-group">
+                            <label><input type="checkbox" name="meta_is_audiobook"> Audiobook</label>
+                        </div>
+                        <div class="form-group">
+                            <label><input type="checkbox" name="meta_abridged"> Abridged</label>
+                        </div>
+                        <div class="form-group">
+                            <label>Audio Files / Parts</label>
+                            <textarea name="meta_audio_files" rows="3" placeholder="JSON or a descriptive list of files/parts"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label>Duration (seconds)</label>
+                            <input type="number" name="meta_duration_seconds" min="0">
+                        </div>
+                        <div class="form-group">
+                            <label>Original Publish Year</label>
+                            <input type="number" name="meta_original_publish_year">
+                        </div>
+                    </div>
+
+                    <!-- Personal Tab -->
+                    <div id="personal-tab" class="tab-content">
+                        <div class="form-group">
+                            <label>Owner</label>
+                            <input type="text" name="owner">
+                        </div>
+                        <div class="form-group">
+                            <label>Acquisition Date</label>
+                            <input type="date" name="acquisition_date">
+                        </div>
+                        <div class="form-group">
+                            <label>Acquisition Source</label>
+                            <input type="text" name="acquisition_source" placeholder="e.g., Library, Bookstore, Gift">
+                        </div>
+                        <div class="form-group">
+                            <label>Condition</label>
+                            <input type="text" name="condition" placeholder="e.g., New, Good, Worn">
+                        </div>
+                        <div class="form-group">
+                            <label>Signed By</label>
+                            <input type="text" name="signed_by">
+                        </div>
+                        <div class="form-group">
+                            <label>Acquisition Price</label>
+                            <input type="text" name="acquisition_price" placeholder="e.g., $19.99">
+                        </div>
+                        <div class="form-group">
+                            <label>Current Value</label>
+                            <input type="text" name="current_value" placeholder="e.g., $25.00">
+                        </div>
+                        <div class="form-group">
+                            <label>Read It</label>
+                            <select name="read_it">
+                                <option value="false" selected>No</option>
+                                <option value="true">Yes</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>Reading Dates</label>
+                            <textarea name="reading_dates" rows="2" placeholder="JSON array of dates"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label>Tags</label>
+                            <input type="text" name="tags" placeholder="Comma-separated tags">
+                        </div>
+                        <div class="form-group">
+                            <label>Subjects</label>
+                            <input type="text" name="subjects" placeholder="e.g., History, Science">
+                        </div>
+                        <div class="form-group">
+                            <label><input type="checkbox" name="rare"> Rare / Collectible</label>
+                        </div>
+                    </div>
+
+                    <!-- Credits Tab -->
+                    <div id="credits-tab" class="tab-content">
+                        <p class="help-text">Assign existing People and choose their role, including narrator for audiobooks.</p>
+                        <div id="add-book-authors-section" class="book-authors-section"></div>
+                        <div class="form-group">
+                            <label>Additional Characters / Credits (JSON)</label>
+                            <textarea name="characters" rows="4" placeholder='[{"name":"Character","note":"..."}]'></textarea>
+                        </div>
+                    </div>
+
+                    <!-- Plot & Notes Tab -->
+                    <div id="plot-notes-tab" class="tab-content">
+                        <div class="form-group">
+                            <label>My Rating</label>
+                            <input type="number" name="rating" min="0" max="10">
+                        </div>
+                        <div class="form-group">
+                            <label>Plot</label>
+                            <textarea name="plot" rows="5"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label>Notes</label>
+                            <textarea name="notes" rows="5"></textarea>
+                        </div>
+                    </div>
+
+                    <!-- Covers Tab -->
+                    <div id="covers-tab" class="tab-content">
+                        <div class="form-group">
+                            <label>Upload Cover Image</label>
+                            <input type="file" id="new-book-cover-upload" accept="image/*" onchange="app.handleNewBookCoverUpload(event)">
+                            <p class="help-text">Select an image file to upload as the book cover.</p>
+                        </div>
+                        <div id="new-book-current-covers" class="current-covers">
+                            <p class="no-covers">No cover image selected yet.</p>
+                        </div>
+                        <input type="hidden" name="covers" value="">
+                    </div>
+
+                    <!-- Links Tab -->
+                    <div id="links-tab" class="tab-content">
+                        <p class="help-text">Enter one HTTP(S) URL per line. Existing JSON arrays are also accepted.</p>
+                        <textarea name="links" rows="6" placeholder="https://example.com/item"></textarea>
+                    </div>
+
+                </form>
+                <div class="form-actions">
+                    <button type="button" class="btn btn-secondary" onclick="app.showAddBookSearch()">
+                        Back to Search
+                    </button>
+                    <button type="submit" class="btn btn-primary" onclick="document.getElementById('book-form').requestSubmit()">Save Book</button>
+                    <button type="button" class="btn btn-secondary" onclick="app.hideForm()">
+                        Cancel
+                    </button>
+                </div>
+            </div>
+        `;
+        // Initialize authors for new book
+        this.displayBookAuthorsForNewBook();
+
+        if (this.pendingImportedCoverPath) {
+            this.setImportedCoverPreview(this.pendingImportedCoverPath);
+        }
+    }
+
+    showAddItemForm(mediaType = 'book') {
+        const container = this.openModalContainer();
+
+        // Reset state
+        this.pendingAuthors = [];
+        this.pendingContributors = [];
+        this.pendingCoverFile = null;
+        this.pendingImportedCoverPath = null;
+        this.pendingAutofillSource = null;
+
+        // Media type labels
+        const typeLabels = {
+            'book': 'Book',
+            'comic': 'Comic',
+            'movie': 'Movie',
+            'game': 'Video Game',
+            'music': 'Music Release',
+            'board_game': 'Board Game'
+        };
+
+        const typeLabel = typeLabels[mediaType] || 'Item';
+
+        // Generate tabs based on media type
+        const tabs = this.getTabsForMediaType(mediaType);
+        const tabButtons = tabs.map((tab, index) =>
+            `<button class="tab-button ${index === 0 ? 'active' : ''}" onclick="app.switchTab('${tab.id}')">${tab.label}</button>`
+        ).join('');
+
+        // Generate tab content
+        const tabContents = tabs.map((tab, index) =>
+            `<div id="${tab.id}-tab" class="tab-content ${index === 0 ? 'active' : ''}">
+                ${this.getTabContent(tab.id, mediaType, {})}
+            </div>`
+        ).join('');
+
+        container.innerHTML = `
+            <div class="form-container">
+                <h2>Add New ${typeLabel}</h2>
+
+                <!-- Tab Navigation -->
+                <div class="tabs">
+                    ${tabButtons}
+                </div>
+
+                <form id="item-form" onsubmit="event.preventDefault(); app.saveItem(this, '${mediaType}'); return false;">
+                    <input type="hidden" name="media_type" value="${mediaType}">
+                    ${tabContents}
+
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary">Save ${typeLabel}</button>
+                        <button type="button" class="btn btn-secondary" onclick="app.hideForm()">Cancel</button>
+                    </div>
+                </form>
+            </div>
+        `;
+
+        this.displayContributorsForNewItem();
+    }
+
+    getTabsForMediaType(mediaType) {
+        // Common tabs for all media types
+        const commonTabs = [
+            { id: 'main', label: 'Main' },
+            { id: 'personal', label: 'Personal' },
+            { id: 'plot-notes', label: 'Plot & Notes' },
+            { id: 'covers', label: 'Covers' },
+            { id: 'links', label: 'Links' }
+        ];
+
+        // Type-specific tabs
+        const typeTabs = {
+            'book': [
+                { id: 'main', label: 'Main' },
+                { id: 'details', label: 'Publication Details' },
+                { id: 'personal', label: 'Personal' },
+                { id: 'credits', label: 'Credits' },
+                { id: 'plot-notes', label: 'Plot & Notes' },
+                { id: 'covers', label: 'Covers' },
+                { id: 'links', label: 'Links' }
+            ],
+            'comic': [
+                { id: 'main', label: 'Main' },
+                { id: 'series-info', label: 'Series Info' },
+                { id: 'personal', label: 'Personal' },
+                { id: 'credits', label: 'Credits' },
+                { id: 'plot-notes', label: 'Plot & Notes' },
+                { id: 'covers', label: 'Covers' },
+                { id: 'links', label: 'Links' }
+            ],
+            'movie': [
+                { id: 'main', label: 'Main' },
+                { id: 'production', label: 'Production' },
+                { id: 'personal', label: 'Personal' },
+                { id: 'credits', label: 'Cast & Crew' },
+                { id: 'plot-notes', label: 'Plot & Notes' },
+                { id: 'covers', label: 'Covers' },
+                { id: 'links', label: 'Links' }
+            ],
+            'game': [
+                { id: 'main', label: 'Main' },
+                { id: 'game-details', label: 'Game Details' },
+                { id: 'personal', label: 'Personal' },
+                { id: 'credits', label: 'Credits' },
+                { id: 'plot-notes', label: 'Plot & Notes' },
+                { id: 'covers', label: 'Covers' },
+                { id: 'links', label: 'Links' }
+            ],
+            'music': [
+                { id: 'main', label: 'Main' },
+                { id: 'music-details', label: 'Release & Tracks' },
+                { id: 'personal', label: 'Personal' },
+                { id: 'credits', label: 'Artists & Credits' },
+                { id: 'plot-notes', label: 'Notes' },
+                { id: 'covers', label: 'Covers' },
+                { id: 'links', label: 'Links' }
+            ],
+            'board_game': [
+                { id: 'main', label: 'Main' },
+                { id: 'board-game-details', label: 'Game Details' },
+                { id: 'personal', label: 'Personal' },
+                { id: 'credits', label: 'Designers & Artists' },
+                { id: 'plot-notes', label: 'Description & Notes' },
+                { id: 'covers', label: 'Covers' },
+                { id: 'links', label: 'Links' }
+            ]
+        };
+
+        return typeTabs[mediaType] || commonTabs;
+    }
+
+    getTabContent(tabId, mediaType, itemData) {
+        switch (tabId) {
+            case 'main':
+                return this.getMainTabContent(mediaType, itemData);
+            case 'details':
+                return this.getDetailsTabContent(itemData);
+            case 'series-info':
+                return this.getSeriesInfoTabContent(itemData);
+            case 'production':
+                return this.getProductionTabContent(itemData);
+            case 'game-details':
+                return this.getGameDetailsTabContent(itemData);
+            case 'music-details':
+                return this.getMusicDetailsTabContent(itemData);
+            case 'board-game-details':
+                return this.getBoardGameDetailsTabContent(itemData);
+            case 'personal':
+                return this.getPersonalTabContent(itemData);
+            case 'credits':
+                return this.getCreditsTabContent(mediaType, itemData);
+            case 'plot-notes':
+                return this.getPlotNotesTabContent(itemData);
+            case 'covers':
+                return this.getCoversTabContent(itemData);
+            case 'links':
+                return this.getLinksTabContent(itemData);
+            default:
+                return '<p>Tab content not implemented</p>';
+        }
+    }
+
+    getMainTabContent(mediaType, itemData) {
+        const titleLabels = {
+            'game': 'Game Title',
+            'board_game': 'Game Title',
+            'music': 'Album / Release Title'
+        };
+        const titleLabel = titleLabels[mediaType] || 'Title';
+        const yearLabel = ['movie', 'music', 'game'].includes(mediaType)
+            ? 'Release Year'
+            : 'Publication Year';
+        const identifierLabels = {
+            'book': 'ISBN',
+            'comic': 'ISBN / Barcode',
+            'movie': 'Barcode',
+            'game': 'UPC',
+            'music': 'UPC / Barcode',
+            'board_game': 'Barcode'
+        };
+
+        return `
+            <div class="form-group">
+                <label>${titleLabel} *</label>
+                <input type="text" name="title" value="${this.escapeHtml(itemData.title || '')}" required>
+            </div>
+
+            <div class="form-group">
+                <label>Subtitle</label>
+                <input type="text" name="subtitle" value="${this.escapeHtml(itemData.subtitle || '')}">
+            </div>
+            <div class="form-group">
+                <label>${identifierLabels[mediaType] || 'Identifier'}</label>
+                <input type="text" name="isbn" value="${this.escapeHtml(itemData.isbn || '')}">
+            </div>
+            <div class="form-group">
+                <label>${yearLabel}</label>
+                <input type="number" name="publication_year" value="${this.escapeHtml(itemData.publication_year || '')}">
+            </div>
+            <div class="form-group">
+                <label>${mediaType === 'movie' ? 'Studio' : mediaType === 'music' ? 'Label' : 'Publisher'}</label>
+                <input type="text" name="publisher" value="${this.escapeHtml(itemData.publisher || '')}">
+            </div>
+            <div class="form-group">
+                <label>Language</label>
+                <input type="text" name="language" value="${this.escapeHtml(itemData.language || '')}">
+            </div>
+            <div class="form-group">
+                <label>Country</label>
+                <input type="text" name="country" value="${this.escapeHtml(itemData.country || '')}">
+            </div>
+            <div class="form-group">
+                <label>Format</label>
+                <input type="text" name="format" placeholder="${this.getFormatPlaceholder(mediaType)}" value="${this.escapeHtml(itemData.format || '')}">
+            </div>
+            <div class="form-group">
+                <label>Series / Franchise / Product Line</label>
+                <input type="text" name="series" value="${this.escapeHtml(itemData.series || '')}">
+            </div>
+            <div class="form-group">
+                <label>Edition / Release Variant</label>
+                <input type="text" name="edition" value="${this.escapeHtml(itemData.edition || '')}">
+            </div>
+            ${mediaType === 'book' || mediaType === 'comic' ? `
+            <div class="form-group">
+                <label>Page Count</label>
+                <input type="number" name="pages" value="${this.escapeHtml(itemData.pages || '')}">
+            </div>
+            ` : ''}
+            <div class="form-group">
+                <label>Genre</label>
+                <input type="text" name="genre" value="${this.escapeHtml(itemData.genre || '')}">
+            </div>
+            <div class="form-group">
+                <label>Collection Status</label>
+                <select name="collection_status">
+                    <option value="true" ${itemData.collection_status !== false ? 'selected' : ''}>In Collection</option>
+                    <option value="false" ${itemData.collection_status === false ? 'selected' : ''}>Not In Collection</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Location</label>
+                <input type="text" name="location" value="${this.escapeHtml(itemData.location || '')}">
+            </div>
+            <div class="form-group">
+                <label>Quantity</label>
+                <input type="number" name="quantity" value="${this.escapeHtml(itemData.quantity || '')}">
+            </div>
+        `;
+    }
+
+    getFormatPlaceholder(mediaType) {
+        const placeholders = {
+            'book': 'e.g., Hardcover, Paperback',
+            'comic': 'e.g., Single Issue, Trade Paperback, Tankōbon, Magazine',
+            'movie': 'e.g., Blu-ray, DVD, Digital',
+            'game': 'e.g., Cartridge, Disc, Digital',
+            'music': 'e.g., CD, LP, Digital',
+            'board_game': 'e.g., Base Game, Expansion, Card Game'
+        };
+        return placeholders[mediaType] || 'Format';
+    }
+
+    getDetailsTabContent(itemData) {
+        return `
+            <div class="form-group">
+                <label>Issue No.</label>
+                <input type="text" name="issue_no" value="${this.escapeHtml(itemData.issue_no || '')}">
+            </div>
+            <div class="form-group">
+                <label>Printed By</label>
+                <input type="text" name="printed_by" value="${this.escapeHtml(itemData.printed_by || '')}">
+            </div>
+            <div class="form-group">
+                <label>Width</label>
+                <input type="text" name="width" placeholder="e.g., 8.5 in" value="${this.escapeHtml(itemData.width || '')}">
+            </div>
+            <div class="form-group">
+                <label>Height</label>
+                <input type="text" name="height" placeholder="e.g., 11 in" value="${this.escapeHtml(itemData.height || '')}">
+            </div>
+            <div class="form-group">
+                <label>Original Title</label>
+                <input type="text" name="original_title" value="${this.escapeHtml(itemData.original_title || '')}">
+            </div>
+            <div class="form-group">
+                <label>Original Subtitle</label>
+                <input type="text" name="original_subtitle" value="${this.escapeHtml(itemData.original_subtitle || '')}">
+            </div>
+            <div class="form-group">
+                <label>Original Publisher</label>
+                <input type="text" name="original_publisher" value="${this.escapeHtml(itemData.original_publisher || '')}">
+            </div>
+            <div class="form-group">
+                <label>Original Publish Date</label>
+                <input type="date" name="original_publish_date" value="${this.escapeHtml(itemData.original_publish_date || '')}">
+            </div>
+            <div class="form-group">
+                <label>Original Country</label>
+                <input type="text" name="original_country" value="${this.escapeHtml(itemData.original_country || '')}">
+            </div>
+            <div class="form-group">
+                <label>Original Language</label>
+                <input type="text" name="original_language" value="${this.escapeHtml(itemData.original_language || '')}">
+            </div>
+            <div class="form-group">
+                <label>Extras</label>
+                <textarea name="extras" rows="3">${this.escapeHtml(itemData.extras || '')}</textarea>
+            </div>
+            <h3>Audiobook Edition</h3>
+            <div class="form-group">
+                <label><input type="checkbox" name="meta_is_audiobook" ${this.isTruthyMetadata(itemData.is_audiobook) ? 'checked' : ''}> Audiobook</label>
+            </div>
+            <div class="form-group">
+                <label><input type="checkbox" name="meta_abridged" ${this.isTruthyMetadata(itemData.abridged) ? 'checked' : ''}> Abridged</label>
+            </div>
+            <div class="form-group">
+                <label>Audio Files / Parts</label>
+                <textarea name="meta_audio_files" rows="3" placeholder="JSON or a descriptive list of files/parts">${this.escapeHtml(itemData.audio_files || '')}</textarea>
+            </div>
+            <div class="form-group">
+                <label>Duration (seconds)</label>
+                <input type="number" name="meta_duration_seconds" min="0" value="${this.escapeHtml(itemData.duration_seconds || '')}">
+            </div>
+            <div class="form-group">
+                <label>Original Publish Year</label>
+                <input type="number" name="meta_original_publish_year" value="${this.escapeHtml(itemData.original_publish_year || '')}">
+            </div>
+        `;
+    }
+
+    getSeriesInfoTabContent(itemData) {
+        return `
+            <div class="form-group">
+                <label>Issue/Volume Number</label>
+                <input type="text" name="issue_no" value="${this.escapeHtml(itemData.issue_no || '')}">
+            </div>
+            <div class="form-group">
+                <label>Story Arc</label>
+                <input type="text" name="original_title" placeholder="e.g., The Dark Phoenix Saga" value="${this.escapeHtml(itemData.original_title || '')}">
+            </div>
+            <h3>Comic / Manga Metadata</h3>
+            <div class="form-group"><label>Barcode</label><input type="text" name="meta_barcode" value="${this.escapeHtml(itemData.barcode || '')}"></div>
+            <div class="form-group"><label>Series Group</label><input type="text" name="meta_series_group" value="${this.escapeHtml(itemData.series_group || '')}"></div>
+            <div class="form-group"><label>Release Year</label><input type="number" name="meta_release_year" value="${this.escapeHtml(itemData.release_year || '')}"></div>
+            <div class="form-group"><label><input type="checkbox" name="meta_tpb" ${this.isTruthyMetadata(itemData.tpb) ? 'checked' : ''}> Trade Paperback / Collected Edition</label></div>
+            <div class="form-group"><label><input type="checkbox" name="meta_wraparound_cover" ${this.isTruthyMetadata(itemData.wraparound_cover) ? 'checked' : ''}> Wraparound Cover</label></div>
+            <div class="form-group"><label><input type="checkbox" name="meta_is_key_comic" ${this.isTruthyMetadata(itemData.is_key_comic) ? 'checked' : ''}> Key Comic</label></div>
+            <div class="form-group"><label>Key Category</label><input type="text" name="meta_key_category" value="${this.escapeHtml(itemData.key_category || '')}"></div>
+            <div class="form-group"><label>Grade</label><input type="text" name="meta_grade" value="${this.escapeHtml(itemData.grade || '')}"></div>
+            <div class="form-group"><label><input type="checkbox" name="meta_slabbed" ${this.isTruthyMetadata(itemData.slabbed) ? 'checked' : ''}> Slabbed / Encapsulated</label></div>
+        `;
+    }
+
+    getProductionTabContent(itemData) {
+        return `
+            <div class="form-group">
+                <label>Original Title</label>
+                <input type="text" name="meta_original_title" value="${this.escapeHtml(itemData.original_title || '')}">
+            </div>
+            <div class="form-group">
+                <label>Runtime (minutes)</label>
+                <input type="number" name="meta_runtime" min="0" value="${this.escapeHtml(itemData.runtime || '')}">
+            </div>
+            <div class="form-group">
+                <label>IMDb URL</label>
+                <input type="url" name="meta_imdb_url" value="${this.escapeHtml(itemData.imdb_url || '')}">
+            </div>
+            <div class="form-group">
+                <label>IMDb Rating</label>
+                <input type="number" name="meta_imdb_rating" min="0" max="10" step="0.1" value="${this.escapeHtml(itemData.imdb_rating || '')}">
+            </div>
+            <div class="form-group">
+                <label>IMDb Votes</label>
+                <input type="number" name="meta_imdb_votes" min="0" value="${this.escapeHtml(itemData.imdb_votes || '')}">
+            </div>
+            <div class="form-group">
+                <label>TMDb ID</label>
+                <input type="text" name="meta_tmdb_id" value="${this.escapeHtml(itemData.tmdb_id || '')}">
+            </div>
+            <div class="form-group"><label>Theatrical Release Year</label><input type="number" name="meta_release_year" value="${this.escapeHtml(itemData.release_year || '')}"></div>
+            <div class="form-group"><label>DVD / Home Release Year</label><input type="number" name="meta_dvd_release_year" value="${this.escapeHtml(itemData.dvd_release_year || '')}"></div>
+            <div class="form-group">
+                <label>Audience Rating</label>
+                <input type="text" name="meta_audience_rating" placeholder="e.g., PG-13" value="${this.escapeHtml(itemData.audience_rating || '')}">
+            </div>
+            <div class="form-group"><label>Screen Ratio</label><input type="text" name="meta_screen_ratio" placeholder="e.g., 2.39:1" value="${this.escapeHtml(itemData.screen_ratio || '')}"></div>
+            <div class="form-group"><label>Color</label><input type="text" name="meta_color" placeholder="e.g., Color, Black & White" value="${this.escapeHtml(itemData.color || '')}"></div>
+            <div class="form-group"><label>HDR</label><input type="text" name="meta_hdr" placeholder="e.g., HDR10, Dolby Vision" value="${this.escapeHtml(itemData.hdr || '')}"></div>
+            <div class="form-group"><label>Disc Count</label><input type="number" name="meta_nr_discs" min="0" value="${this.escapeHtml(itemData.nr_discs || '')}"></div>
+            <div class="form-group"><label>Studio</label><input type="text" name="meta_studio" value="${this.escapeHtml(itemData.studio || '')}"></div>
+            <div class="form-group">
+                <label><input type="checkbox" name="meta_is_tv_series" ${this.isTruthyMetadata(itemData.is_tv_series) ? 'checked' : ''}> TV Series</label>
+            </div>
+            <div class="form-group">
+                <label>Episode Count</label>
+                <input type="number" name="meta_episode_count" min="0" value="${this.escapeHtml(itemData.episode_count || '')}">
+            </div>
+        `;
+    }
+
+    getGameDetailsTabContent(itemData) {
+        return `
+            <div class="form-group">
+                <label>Platform</label>
+                <input type="text" name="meta_platform" placeholder="e.g., PlayStation 5, PC, Xbox" value="${this.escapeHtml(itemData.platform || '')}">
+            </div>
+            <div class="form-group"><label>CLZ Platform ID</label><input type="text" name="meta_clz_platform_id" value="${this.escapeHtml(itemData.clz_platform_id || '')}"></div>
+            <div class="form-group">
+                <label>Developer</label>
+                <input type="text" name="meta_developer" placeholder="e.g., Naughty Dog" value="${this.escapeHtml(itemData.developer || '')}">
+            </div>
+            <div class="form-group">
+                <label>ESRB Rating</label>
+                <input type="text" name="meta_audience_rating" placeholder="e.g., E, T, M" value="${this.escapeHtml(itemData.audience_rating || '')}">
+            </div>
+            <div class="form-group"><label>Review Rating</label><input type="number" name="meta_review_rating" min="0" max="100" value="${this.escapeHtml(itemData.review_rating || '')}"></div>
+            <div class="form-group"><label>Disc Count</label><input type="number" name="meta_nr_disks" min="0" value="${this.escapeHtml(itemData.nr_disks || '')}"></div>
+            <div class="form-group"><label>Multiplayer</label><input type="text" name="meta_multiplayer" placeholder="e.g., 1–4 local, online co-op" value="${this.escapeHtml(itemData.multiplayer || '')}"></div>
+            <div class="form-group">
+                <label>Region</label>
+                <input type="text" name="meta_region" placeholder="e.g., NTSC-U, PAL, NTSC-J" value="${this.escapeHtml(itemData.region || '')}">
+            </div>
+            <div class="form-group"><label><input type="checkbox" name="meta_is_hardware" ${this.isTruthyMetadata(itemData.is_hardware) ? 'checked' : ''}> Gaming Hardware</label></div>
+            <div class="form-group"><label>UPC</label><input type="text" name="meta_upc" value="${this.escapeHtml(itemData.upc || '')}"></div>
+            <div class="form-group"><label>Media Kind</label><select name="meta_media_kind"><option value="">Unspecified</option><option value="game" ${itemData.media_kind === 'game' ? 'selected' : ''}>Game</option><option value="hardware" ${itemData.media_kind === 'hardware' ? 'selected' : ''}>Hardware</option></select></div>
+            <div class="form-group"><label>Hardware Category</label><input type="text" name="meta_hardware_category" placeholder="e.g., Console, Controller" value="${this.escapeHtml(itemData.hardware_category || '')}"></div>
+            <div class="form-group"><label>Description</label><textarea name="meta_description" rows="4">${this.escapeHtml(itemData.description || '')}</textarea></div>
+        `;
+    }
+
+    getMusicDetailsTabContent(itemData = {}) {
+        return `
+            <div class="form-group"><label>Album Artist</label><input type="text" name="meta_album_artist" value="${this.escapeHtml(itemData.album_artist || '')}"></div>
+            <div class="form-group"><label>Label</label><input type="text" name="meta_label" value="${this.escapeHtml(itemData.label || '')}"></div>
+            <div class="form-group"><label>Catalog Number</label><input type="text" name="meta_catalog_number" value="${this.escapeHtml(itemData.catalog_number || '')}"></div>
+            <div class="form-group"><label>Packaging</label><input type="text" name="meta_packaging" placeholder="e.g., Jewel Case, Gatefold" value="${this.escapeHtml(itemData.packaging || '')}"></div>
+            <div class="form-group"><label>Length (seconds)</label><input type="number" name="meta_length_seconds" min="0" value="${this.escapeHtml(itemData.length_seconds || '')}"></div>
+            <div class="form-group"><label>Disc Count</label><input type="number" name="meta_disc_count" min="1" value="${this.escapeHtml(itemData.disc_count || '')}"></div>
+            <div class="form-group"><label>Track Count</label><input type="number" name="meta_track_count" min="0" value="${this.escapeHtml(itemData.track_count || '')}"></div>
+            <div class="form-group"><label>Original Release Year</label><input type="number" name="meta_original_release_year" value="${this.escapeHtml(itemData.original_release_year || '')}"></div>
+            <div class="form-group"><label>Recording Year</label><input type="number" name="meta_recording_year" value="${this.escapeHtml(itemData.recording_year || '')}"></div>
+            <div class="form-group"><label><input type="checkbox" name="meta_live" ${this.isTruthyMetadata(itemData.live) ? 'checked' : ''}> Live Recording</label></div>
+            <div class="form-group"><label>Sound</label><input type="text" name="meta_sound" placeholder="e.g., Stereo, Mono, 5.1" value="${this.escapeHtml(itemData.sound || '')}"></div>
+            <div class="form-group"><label>SPARS Code</label><input type="text" name="meta_spar_code" placeholder="e.g., AAD, ADD, DDD" value="${this.escapeHtml(itemData.spar_code || '')}"></div>
+            <div class="form-group"><label>Vinyl Color</label><input type="text" name="meta_vinyl_color" value="${this.escapeHtml(itemData.vinyl_color || '')}"></div>
+            <div class="form-group"><label>Vinyl Weight</label><input type="text" name="meta_vinyl_weight" placeholder="e.g., 180g" value="${this.escapeHtml(itemData.vinyl_weight || '')}"></div>
+            <div class="form-group"><label>RPM</label><input type="text" name="meta_rpm" placeholder="e.g., 33⅓" value="${this.escapeHtml(itemData.rpm || '')}"></div>
+            <div class="form-group"><label>UPC</label><input type="text" name="meta_upc" value="${this.escapeHtml(itemData.upc || '')}"></div>
+            <div class="form-group"><label>Track List (JSON)</label><textarea name="meta_tracks_json" rows="8" placeholder='[{"disc":1,"track":1,"title":"..."}]'>${this.escapeHtml(itemData.tracks_json || '')}</textarea></div>
+        `;
+    }
+
+    getBoardGameDetailsTabContent(itemData = {}) {
+        return `
+            <div class="form-group"><label>Minimum Players</label><input type="number" name="meta_min_players" min="1" value="${this.escapeHtml(itemData.min_players || '')}"></div>
+            <div class="form-group"><label>Maximum Players</label><input type="number" name="meta_max_players" min="1" value="${this.escapeHtml(itemData.max_players || '')}"></div>
+            <div class="form-group"><label>Minimum Play Time (minutes)</label><input type="number" name="meta_min_play_time" min="0" value="${this.escapeHtml(itemData.min_play_time || '')}"></div>
+            <div class="form-group"><label>Maximum Play Time (minutes)</label><input type="number" name="meta_max_play_time" min="0" value="${this.escapeHtml(itemData.max_play_time || '')}"></div>
+            <div class="form-group"><label>Minimum Age</label><input type="number" name="meta_minimum_age" min="0" value="${this.escapeHtml(itemData.minimum_age || '')}"></div>
+            <div class="form-group"><label>Complexity (1–5)</label><input type="number" name="meta_complexity" min="1" max="5" step="0.01" value="${this.escapeHtml(itemData.complexity || '')}"></div>
+            <div class="form-group"><label>Mechanics</label><input type="text" name="meta_mechanics" placeholder="e.g., Deck Building, Worker Placement" value="${this.escapeHtml(itemData.mechanics || '')}"></div>
+            <div class="form-group"><label>Categories</label><input type="text" name="meta_categories" value="${this.escapeHtml(itemData.categories || '')}"></div>
+            <div class="form-group"><label><input type="checkbox" name="meta_is_expansion" ${this.isTruthyMetadata(itemData.is_expansion) ? 'checked' : ''}> Expansion</label></div>
+            <div class="form-group"><label>Base Game</label><input type="text" name="meta_base_game" value="${this.escapeHtml(itemData.base_game || '')}"></div>
+        `;
+    }
+
+    getPersonalTabContent(itemData) {
+        return `
+            <div class="form-group">
+                <label>Owner</label>
+                <input type="text" name="owner" value="${this.escapeHtml(itemData.owner || '')}">
+            </div>
+            <div class="form-group">
+                <label>Acquisition Date</label>
+                <input type="date" name="acquisition_date" value="${this.escapeHtml(itemData.acquisition_date || '')}">
+            </div>
+            <div class="form-group">
+                <label>Store</label>
+                <input type="text" name="acquisition_source" placeholder="e.g., Library, Bookstore, Gift" value="${this.escapeHtml(itemData.acquisition_source || '')}">
+            </div>
+            <div class="form-group">
+                <label>Condition</label>
+                <input type="text" name="condition" placeholder="e.g., New, Good, Worn" value="${this.escapeHtml(itemData.condition || '')}">
+            </div>
+            <div class="form-group">
+                <label>Signed By</label>
+                <input type="text" name="signed_by" value="${this.escapeHtml(itemData.signed_by || '')}">
+            </div>
+            <div class="form-group">
+                <label>Purchase Price</label>
+                <input type="text" name="acquisition_price" placeholder="e.g., $19.99" value="${this.escapeHtml(itemData.acquisition_price || '')}">
+            </div>
+            <div class="form-group">
+                <label>Current Value</label>
+                <input type="text" name="current_value" placeholder="e.g., $25.00" value="${this.escapeHtml(itemData.current_value || '')}">
+            </div>
+            <div class="form-group">
+                <label>Read/Watched/Played</label>
+                <select name="read_it">
+                    <option value="false" ${itemData.read_it ? '' : 'selected'}>No</option>
+                    <option value="true" ${itemData.read_it ? 'selected' : ''}>Yes</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Reading / Viewing / Play Dates</label>
+                <textarea name="reading_dates" rows="2" placeholder='["2026-07-31"]'>${this.escapeHtml(itemData.reading_dates || '')}</textarea>
+            </div>
+            <div class="form-group">
+                <label>Tags</label>
+                <input type="text" name="tags" placeholder="Comma-separated tags" value="${this.escapeHtml(itemData.tags || '')}">
+            </div>
+            <div class="form-group">
+                <label>Subjects</label>
+                <input type="text" name="subjects" placeholder="e.g., History, Science" value="${this.escapeHtml(itemData.subjects || '')}">
+            </div>
+            <div class="form-group">
+                <label><input type="checkbox" name="rare" ${itemData.rare ? 'checked' : ''}> Rare / Collectible</label>
+            </div>
+        `;
+    }
+
+    getCreditsTabContent(mediaType, itemData) {
+        return `
+            <p class="help-text">Assign existing People as ${this.getCreatorLabel(mediaType)} and choose their role.</p>
+            <div id="item-contributors-section" class="book-authors-section"></div>
+            <div class="form-group">
+                <label>Additional Characters / Credits (JSON)</label>
+                <textarea name="characters" rows="4" placeholder='[{"name":"Character","note":"..."}]'>${this.escapeHtml(itemData.characters || '')}</textarea>
+            </div>
+        `;
+    }
+
+    getCreatorLabel(mediaType) {
+        const labels = {
+            'book': 'authors',
+            'comic': 'writers, artists, mangaka, and other creators',
+            'movie': 'cast and crew',
+            'game': 'developers and contributors',
+            'music': 'artists, composers, conductors, and musicians',
+            'board_game': 'designers, artists, and other creators'
+        };
+        return labels[mediaType] || 'creators';
+    }
+
+    getContributorRoles(mediaType) {
+        const roles = {
+            book: ['author', 'editor', 'translator', 'illustrator', 'cover_artist', 'foreword', 'photographer', 'narrator', 'ghostwriter', 'contributor'],
+            comic: ['writer', 'artist', 'penciller', 'inker', 'colorist', 'letterer', 'scripter', 'plotter', 'painter', 'separator', 'cover_artist', 'cover_penciller', 'cover_inker', 'cover_colorist', 'editor', 'editor_in_chief', 'translator'],
+            movie: ['actor', 'director', 'producer', 'cinematographer', 'musician', 'writer', 'editor'],
+            game: ['designer', 'programmer', 'sound_music', 'graphics_designer', 'writer', 'producer'],
+            music: ['album_artist', 'composer', 'conductor', 'songwriter', 'musician', 'engineer', 'producer'],
+            board_game: ['designer', 'artist', 'illustrator', 'writer', 'editor']
+        };
+        return roles[mediaType] || ['contributor'];
+    }
+
+    getDefaultContributorRole(mediaType) {
+        const defaults = {
+            book: 'author',
+            comic: 'writer',
+            movie: 'actor',
+            game: 'designer',
+            music: 'album_artist',
+            board_game: 'designer'
+        };
+        return defaults[mediaType] || 'contributor';
+    }
+
+    contributorRoleOptions(mediaType, selectedRole) {
+        return this.getContributorRoles(mediaType).map(role => `
+            <option value="${role}" ${role === selectedRole ? 'selected' : ''}>
+                ${role.replaceAll('_', ' ')}
+            </option>
+        `).join('');
+    }
+
+    async displayContributorsForNewItem() {
+        const section = document.getElementById('item-contributors-section');
+        if (!section) return;
+        if (this.people.length === 0) await this.loadPeopleOnly();
+
+        const mediaType = this.newItemMediaType || 'book';
+        const rows = this.pendingContributors.map((contributor, index) => {
+            const person = this.people.find(candidate => candidate.id === contributor.person_id);
+            return `
+                <div class="contributor-item">
+                    <strong>${this.escapeHtml(person?.name || `Person #${contributor.person_id}`)}</strong>
+                    <select onchange="app.updatePendingContributor(${index}, 'role_type', this.value)">
+                        ${this.contributorRoleOptions(mediaType, contributor.role_type)}
+                    </select>
+                    <input type="text" placeholder="Character / credited as"
+                           value="${this.escapeHtml(contributor.character_name || '')}"
+                           oninput="app.updatePendingContributor(${index}, 'character_name', this.value)">
+                    <button type="button" class="btn-remove"
+                            onclick="app.removePendingContributor(${index})">×</button>
+                </div>
+            `;
+        }).join('');
+
+        const availablePeople = this.people.filter(person =>
+            !this.pendingContributors.some(contributor => contributor.person_id === person.id)
+        );
+        section.innerHTML = `
+            <div class="book-authors">
+                <h3>People & Roles</h3>
+                ${rows || '<p class="empty-authors">No contributors assigned</p>'}
+                <select onchange="app.addPendingContributor(this.value); this.value = '';">
+                    <option value="">Add a person…</option>
+                    ${availablePeople.map(person => `<option value="${Number(person.id)}">${this.escapeHtml(person.name)}</option>`).join('')}
+                </select>
+                ${this.people.length === 0 ? '<p class="help-text">Create People on the People page first.</p>' : ''}
+            </div>
+        `;
+    }
+
+    addPendingContributor(personId) {
+        const id = parseInt(personId);
+        if (!id || this.pendingContributors.some(contributor => contributor.person_id === id)) return;
+        this.pendingContributors.push({
+            person_id: id,
+            role_type: this.getDefaultContributorRole(this.newItemMediaType),
+            character_name: null
+        });
+        this.displayContributorsForNewItem();
+    }
+
+    updatePendingContributor(index, field, value) {
+        if (!this.pendingContributors[index]) return;
+        this.pendingContributors[index][field] = value || null;
+    }
+
+    removePendingContributor(index) {
+        this.pendingContributors.splice(index, 1);
+        this.displayContributorsForNewItem();
+    }
+
+    async loadContributorsForEdit(itemId) {
+        const section = document.getElementById('edit-item-contributors-section');
+        if (!section) return;
+        if (this.people.length === 0) await this.loadPeopleOnly();
+
+        const response = await catalogClient.fetch(`${API_BASE}/items/${itemId}/people`);
+        if (!response.ok) throw new Error('Failed to load item contributors');
+        const contributors = await response.json();
+        this.originalContributorsForEdit = contributors.map(contributor => ({ ...contributor }));
+        this.pendingContributorsForEdit = contributors.map(contributor => ({ ...contributor }));
+        this.displayContributorsForEdit();
+    }
+
+    displayContributorsForEdit() {
+        const section = document.getElementById('edit-item-contributors-section');
+        if (!section) return;
+        const item = this.books.find(candidate => candidate.id === this.editingBookId);
+        const mediaType = item?.media_type || 'book';
+        const rows = this.pendingContributorsForEdit.map((contributor, index) => {
+            const person = this.people.find(candidate => candidate.id === contributor.person_id);
+            return `
+                <div class="contributor-item">
+                    <strong>${this.escapeHtml(person?.name || `Person #${contributor.person_id}`)}</strong>
+                    <select onchange="app.updatePendingContributorForEdit(${index}, 'role_type', this.value)">
+                        ${this.contributorRoleOptions(mediaType, contributor.role_type)}
+                    </select>
+                    <input type="text" placeholder="Character / credited as"
+                           value="${this.escapeHtml(contributor.character_name || '')}"
+                           oninput="app.updatePendingContributorForEdit(${index}, 'character_name', this.value)">
+                    <button type="button" class="btn-remove"
+                            onclick="app.removePendingContributorForEdit(${index})">×</button>
+                </div>
+            `;
+        }).join('');
+        const availablePeople = this.people.filter(person =>
+            !this.pendingContributorsForEdit.some(contributor => contributor.person_id === person.id)
+        );
+        section.innerHTML = `
+            <div class="book-authors">
+                <h3>People & Roles</h3>
+                ${rows || '<p class="empty-authors">No contributors assigned</p>'}
+                <select onchange="app.addPendingContributorForEdit(this.value); this.value = '';">
+                    <option value="">Add a person…</option>
+                    ${availablePeople.map(person => `<option value="${Number(person.id)}">${this.escapeHtml(person.name)}</option>`).join('')}
+                </select>
+            </div>
+        `;
+    }
+
+    addPendingContributorForEdit(personId) {
+        const id = parseInt(personId);
+        if (!id || this.pendingContributorsForEdit.some(contributor => contributor.person_id === id)) return;
+        const item = this.books.find(candidate => candidate.id === this.editingBookId);
+        this.pendingContributorsForEdit.push({
+            person_id: id,
+            role_type: this.getDefaultContributorRole(item?.media_type),
+            character_name: null
+        });
+        this.displayContributorsForEdit();
+    }
+
+    updatePendingContributorForEdit(index, field, value) {
+        if (!this.pendingContributorsForEdit[index]) return;
+        this.pendingContributorsForEdit[index][field] = value || null;
+    }
+
+    removePendingContributorForEdit(index) {
+        this.pendingContributorsForEdit.splice(index, 1);
+        this.displayContributorsForEdit();
+    }
+
+    async syncContributorsForEdit(itemId) {
+        const originalById = new Map(this.originalContributorsForEdit.map(item => [item.id, item]));
+        const pendingIds = new Set(this.pendingContributorsForEdit.filter(item => item.id != null).map(item => item.id));
+
+        for (const [linkId] of originalById) {
+            if (!pendingIds.has(linkId)) {
+                const response = await catalogClient.fetch(`${API_BASE}/items/${itemId}/people-links/${linkId}`, { method: 'DELETE' });
+                if (!response.ok) throw new Error(`Failed to remove contributor link ${linkId}`);
+            }
+        }
+        for (const contributor of this.pendingContributorsForEdit) {
+            const original = originalById.get(contributor.id);
+            if (original && original.role_type === contributor.role_type &&
+                (original.character_name || null) === (contributor.character_name || null)) continue;
+            const payload = {
+                role_type: contributor.role_type,
+                character_name: contributor.character_name || null
+            };
+            const response = await catalogClient.fetch(
+                `${API_BASE}/items/${itemId}/${original ? `people-links/${original.id}` : 'people'}`,
+                {
+                    method: original ? 'PUT' : 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(original ? payload : { person_id: contributor.person_id, ...payload })
+                }
+            );
+            if (!response.ok) throw new Error(`Failed to save contributor ${contributor.person_id}`);
+        }
+        this.originalContributorsForEdit = [];
+        this.pendingContributorsForEdit = [];
+    }
+
+    isTruthyMetadata(value) {
+        return value === true || String(value).toLowerCase() === 'true' || String(value) === '1';
+    }
+
+    linksToTextarea(value) {
+        if (!value) return '';
+        try {
+            const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+            if (Array.isArray(parsed)) return parsed.join('\n');
+        } catch {
+            // Legacy plain text is shown as-is.
+        }
+        return String(value);
+    }
+
+    normalizeLinks(value) {
+        const text = String(value || '').trim();
+        if (!text) return null;
+        try {
+            const parsed = JSON.parse(text);
+            if (Array.isArray(parsed)) {
+                const validLinks = parsed.filter(link => /^https?:\/\//i.test(String(link)));
+                return validLinks.length ? JSON.stringify(validLinks) : null;
+            }
+        } catch {
+            // Newline-separated input is normalized below.
+        }
+        const links = text
+            .split(/\r?\n|,\s*(?=https?:\/\/)/)
+            .map(link => link.trim())
+            .filter(link => /^https?:\/\//i.test(link));
+        return links.length ? JSON.stringify(links) : null;
+    }
+
+    getPlotNotesTabContent(itemData) {
+        return `
+            <div class="form-group">
+                <label>My Rating</label>
+                <input type="number" name="rating" min="0" max="10" value="${this.escapeHtml(itemData.rating || '')}">
+            </div>
+            <div class="form-group">
+                <label>Plot/Synopsis</label>
+                <textarea name="plot" rows="5">${this.escapeHtml(itemData.plot || '')}</textarea>
+            </div>
+            <div class="form-group">
+                <label>Notes</label>
+                <textarea name="notes" rows="5">${this.escapeHtml(itemData.notes || '')}</textarea>
+            </div>
+        `;
+    }
+
+    getCoversTabContent(itemData) {
+        return `
+            <div class="form-group">
+                <label>Upload Cover Image</label>
+                <input type="file" id="cover-upload-new" accept="image/*" onchange="app.handleNewItemCoverUpload(event)">
+                <p class="help-text">Select an image file to upload as the cover. It will be uploaded when you save.</p>
+            </div>
+            <div id="new-cover-preview"></div>
+        `;
+    }
+
+    getLinksTabContent(itemData) {
+        return `
+            <p class="help-text">Enter one HTTP(S) URL per line. Existing JSON arrays are also accepted.</p>
+            <textarea name="links" rows="6" placeholder="https://example.com/item">${this.escapeHtml(this.linksToTextarea(itemData.links))}</textarea>
+        `;
+    }
+
+    handleNewItemCoverUpload(event) {
+        const file = event.target.files[0];
+        if (file) {
+            this.pendingCoverFile = file;
+            const preview = document.getElementById('new-cover-preview');
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                preview.innerHTML = `
+                    <div class="cover-preview">
+                        <img src="${this.escapeHtml(e.target.result)}" alt="Cover preview" class="cover-preview-img">
+                        <button type="button" class="btn btn-danger btn-sm" onclick="app.clearNewItemCover()">Remove</button>
+                    </div>
+                `;
+            };
+            reader.readAsDataURL(file);
+        }
+    }
+
+    clearNewItemCover() {
+        this.pendingCoverFile = null;
+        document.getElementById('cover-upload-new').value = '';
+        document.getElementById('new-cover-preview').innerHTML = '';
+    }
+
+    async saveItem(form, mediaType) {
+        const data = new FormData(form);
+        const itemData = {
+            media_type: mediaType,
+            title: data.get('title'),
+            subtitle: data.get('subtitle') || null,
+            isbn: data.get('isbn') || null,
+            genre: data.get('genre') || null,
+            collection_status: data.get('collection_status') === 'true',
+            location: data.get('location') || null,
+            quantity: data.get('quantity') ? parseInt(data.get('quantity')) : null,
+            publication_year: data.get('publication_year') ? parseInt(data.get('publication_year')) : null,
+            publisher: data.get('publisher') || null,
+            language: data.get('language') || null,
+            country: data.get('country') || null,
+            format: data.get('format') || null,
+            pages: data.get('pages') ? parseInt(data.get('pages')) : null,
+            series: data.get('series') || null,
+            issue_no: data.get('issue_no') || null,
+            edition: data.get('edition') || null,
+            printed_by: data.get('printed_by') || null,
+            width: data.get('width') || null,
+            height: data.get('height') || null,
+            original_title: data.get('original_title') || null,
+            original_subtitle: data.get('original_subtitle') || null,
+            original_publisher: data.get('original_publisher') || null,
+            original_publish_date: data.get('original_publish_date') || null,
+            original_country: data.get('original_country') || null,
+            original_language: data.get('original_language') || null,
+            extras: data.get('extras') || null,
+            owner: data.get('owner') || null,
+            acquisition_date: data.get('acquisition_date') || null,
+            acquisition_source: data.get('acquisition_source') || null,
+            condition: data.get('condition') || null,
+            signed_by: data.get('signed_by') || null,
+            acquisition_price: data.get('acquisition_price') || null,
+            current_value: data.get('current_value') || null,
+            read_it: data.get('read_it') === 'true',
+            reading_dates: data.get('reading_dates') || null,
+            tags: data.get('tags') || null,
+            subjects: data.get('subjects') || null,
+            rare: data.has('rare'),
+            rating: data.get('rating') ? parseInt(data.get('rating')) : null,
+            plot: data.get('plot') || null,
+            notes: data.get('notes') || null,
+            characters: data.get('characters') || null,
+            links: this.normalizeLinks(data.get('links'))
+        };
+        const typeMetadata = {};
+        form.querySelectorAll('[name^="meta_"]').forEach((field) => {
+            const key = field.name.substring(5);
+            if (field.type === 'checkbox') {
+                typeMetadata[key] = field.checked;
+            } else if (field.value !== '') {
+                typeMetadata[key] = field.value;
+            }
+        });
+
+        try {
+            // Create the item first
+            const response = await catalogClient.fetch(`${API_BASE}/items`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(itemData)
+            });
+
+            if (!response.ok) throw new Error('Failed to save item');
+
+            const newItem = await response.json();
+
+            if (Object.keys(typeMetadata).length > 0) {
+                const metadataResponse = await catalogClient.fetch(`${API_BASE}/items/${newItem.id}/metadata`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(typeMetadata)
+                });
+                if (!metadataResponse.ok) throw new Error('Failed to save type-specific metadata');
+            }
+
+            // Upload cover if present
+            if (this.pendingCoverFile) {
+                await this.uploadCoverForItem(newItem.id, this.pendingCoverFile);
+            }
+
+            // Add people and their type-specific roles.
+            if (this.pendingContributors.length > 0) {
+                await this.addAuthorsToItem(newItem.id, this.pendingContributors);
+            }
+            this.pendingContributors = [];
+
+            // Reload and redirect
+            await this.loadBooks();
+            this.hideForm();
+            this.render('library');
+
+        } catch (error) {
+            console.error('Error saving item:', error);
+            alert('Failed to save item. Please try again.');
+        }
+    }
+
+    async uploadCoverForItem(itemId, file) {
+        const formData = new FormData();
+        formData.append('cover', file);
+
+        const response = await catalogClient.fetch(`${API_BASE}/items/${itemId}/covers`, {
+            method: 'POST',
+            body: formData
+        });
+
+        if (!response.ok) {
+            console.error('Failed to upload cover');
+        }
+    }
+
+    async addAuthorsToItem(itemId, authors) {
+        for (const author of authors) {
+            const personId = typeof author === 'object' ? author.person_id : author;
+            const roleType = typeof author === 'object' ? (author.role_type || 'author') : 'author';
+            const characterName = typeof author === 'object' ? (author.character_name || null) : null;
+            const response = await catalogClient.fetch(`${API_BASE}/items/${itemId}/people`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    person_id: personId,
+                    role_type: roleType,
+                    character_name: characterName
+                })
+            });
+            if (!response.ok) {
+                throw new Error(`Failed to add contributor ${personId} (HTTP ${response.status})`);
+            }
+        }
+    }
+
+
+    renderEditBookForm(book) {
+        const editBanner = this.editAutofillSourceLabel
+            ? `<div class="autofill-banner">Autofilled from ${this.escapeHtml(this.editAutofillSourceLabel)}. Review changes before saving.</div>`
+            : '';
+        return `
+            <div class="page library-page">
+                <div class="page-header">
+                    <div class="page-header-actions">
+                        <button class="btn btn-secondary" onclick="app.cancelEdit()">
+                            ← Back to Details
+                        </button>
+                        <button class="btn btn-secondary" onclick="app.showEditBookSearch(${Number(book.id)})">
+                            Search metadata
+                        </button>
+                    </div>
+                </div>
+
+                <div class="form-container">
+                    <h2>Edit Book: ${this.escapeHtml(book.title)}</h2>
+                    <div id="edit-autofill-banner">
+                        ${editBanner}
+                    </div>
+
+                    <!-- Tab Navigation -->
+                    <div class="tabs">
+                        <button class="tab-button active" onclick="app.switchTab('main')">Main</button>
+                        <button class="tab-button" onclick="app.switchTab('details')">Details</button>
+                        <button class="tab-button" onclick="app.switchTab('personal')">Personal</button>
+                        <button class="tab-button" onclick="app.switchTab('credits')">Credits</button>
+                        <button class="tab-button" onclick="app.switchTab('plot-notes')">Plot & Notes</button>
+                        <button class="tab-button" onclick="app.switchTab('covers')">Covers</button>
+                        <button class="tab-button" onclick="app.switchTab('links')">Links</button>
+                    </div>
+
+                    <form id="edit-book-form" onsubmit="event.preventDefault(); app.updateBook(${Number(book.id)}, this); return false;">
+                        ${this.renderMediaTypeSelect(book.media_type)}
+
+                        <!-- Main Tab -->
+                        <div id="main-tab" class="tab-content active">
+                            <div class="form-group">
+                                <label>Title *</label>
+                                <input type="text" name="title" value="${this.escapeHtml(book.title || '')}" required>
+                            </div>
+                            <!-- Authors section in Main tab -->
+                            <div id="edit-book-authors-section" class="book-authors-section book-authors-edit">
+                                <!-- Editable authors list loaded here -->
+                            </div>
+                            <div class="form-group">
+                                <label>Subtitle</label>
+                                <input type="text" name="subtitle" value="${this.escapeHtml(book.subtitle || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>ISBN</label>
+                                <input type="text" name="isbn" value="${this.escapeHtml(book.isbn || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Genre</label>
+                                <input type="text" name="genre" value="${this.escapeHtml(book.genre || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Publication Year</label>
+                                <input type="number" name="publication_year" value="${this.escapeHtml(book.publication_year || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Publisher</label>
+                                <input type="text" name="publisher" value="${this.escapeHtml(book.publisher || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Language</label>
+                                <input type="text" name="language" value="${this.escapeHtml(book.language || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Format</label>
+                                <input type="text" name="format" placeholder="e.g., Hardcover, Paperback" value="${this.escapeHtml(book.format || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Page Count</label>
+                                <input type="number" name="pages" value="${this.escapeHtml(book.pages || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Collection Status</label>
+                                <select name="collection_status">
+                                    <option value="true" ${book.collection_status !== false ? 'selected' : ''}>In Collection</option>
+                                    <option value="false" ${book.collection_status === false ? 'selected' : ''}>Not In Collection</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>Location</label>
+                                <input type="text" name="location" value="${this.escapeHtml(book.location || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Quantity</label>
+                                <input type="number" name="quantity" value="${this.escapeHtml(book.quantity || '')}">
+                            </div>
+                        </div>
+
+                        <!-- Details Tab -->
+                        <div id="details-tab" class="tab-content">
+                            <div class="form-group">
+                                <label>Series</label>
+                                <input type="text" name="series" value="${this.escapeHtml(book.series || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Issue No.</label>
+                                <input type="text" name="issue_no" value="${this.escapeHtml(book.issue_no || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Edition</label>
+                                <input type="text" name="edition" value="${this.escapeHtml(book.edition || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Printed By</label>
+                                <input type="text" name="printed_by" value="${this.escapeHtml(book.printed_by || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Width</label>
+                                <input type="text" name="width" placeholder="e.g., 8.5 in" value="${this.escapeHtml(book.width || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Height</label>
+                                <input type="text" name="height" placeholder="e.g., 11 in" value="${this.escapeHtml(book.height || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Original Title</label>
+                                <input type="text" name="original_title" value="${this.escapeHtml(book.original_title || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Original Subtitle</label>
+                                <input type="text" name="original_subtitle" value="${this.escapeHtml(book.original_subtitle || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Original Publisher</label>
+                                <input type="text" name="original_publisher" value="${this.escapeHtml(book.original_publisher || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Original Publish Date</label>
+                                <input type="date" name="original_publish_date" value="${this.escapeHtml(book.original_publish_date || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Original Country</label>
+                                <input type="text" name="original_country" value="${this.escapeHtml(book.original_country || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Original Language</label>
+                                <input type="text" name="original_language" value="${this.escapeHtml(book.original_language || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Extras</label>
+                                <textarea name="extras" rows="3">${this.escapeHtml(book.extras || '')}</textarea>
+                            </div>
+                        </div>
+
+                        <!-- Personal Tab -->
+                        <div id="personal-tab" class="tab-content">
+                            <div class="form-group">
+                                <label>Owner</label>
+                                <input type="text" name="owner" value="${this.escapeHtml(book.owner || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Acquisition Date</label>
+                                <input type="date" name="acquisition_date" value="${this.escapeHtml(book.acquisition_date || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Store</label>
+                                <input type="text" name="acquisition_source" placeholder="e.g., Library, Bookstore, Gift" value="${this.escapeHtml(book.acquisition_source || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Condition</label>
+                                <input type="text" name="condition" placeholder="e.g., New, Good, Worn" value="${this.escapeHtml(book.condition || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Signed By</label>
+                                <input type="text" name="signed_by" value="${this.escapeHtml(book.signed_by || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Cover Price</label>
+                                <input type="text" name="acquisition_price" placeholder="e.g., $19.99" value="${this.escapeHtml(book.acquisition_price || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Current Value</label>
+                                <input type="text" name="current_value" placeholder="e.g., $25.00" value="${this.escapeHtml(book.current_value || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Read It</label>
+                                <select name="read_it">
+                                    <option value="false" ${!book.read_it ? 'selected' : ''}>No</option>
+                                    <option value="true" ${book.read_it ? 'selected' : ''}>Yes</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>Reading Dates</label>
+                                <textarea name="reading_dates" rows="2" placeholder="JSON array of dates">${this.escapeHtml(book.reading_dates || '')}</textarea>
+                            </div>
+                            <div class="form-group">
+                                <label>Tags</label>
+                                <input type="text" name="tags" placeholder="Comma-separated tags" value="${this.escapeHtml(book.tags || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Subjects</label>
+                                <input type="text" name="subjects" placeholder="e.g., History, Science" value="${this.escapeHtml(book.subjects || '')}">
+                            </div>
+                        </div>
+
+                        <!-- Credits Tab -->
+                        <div id="credits-tab" class="tab-content">
+                            <p>Credits will be implemented in a future story.</p>
+                            <p>Special roles like Translator, Cover Artist, Editor will be managed here.</p>
+                        </div>
+
+                        <!-- Plot & Notes Tab -->
+                        <div id="plot-notes-tab" class="tab-content">
+                            <div class="form-group">
+                                <label>My Rating</label>
+                                <input type="number" name="rating" min="0" max="10" value="${this.escapeHtml(book.rating || '')}">
+                            </div>
+                            <div class="form-group">
+                                <label>Plot</label>
+                                <textarea name="plot" rows="5">${this.escapeHtml(book.plot || '')}</textarea>
+                            </div>
+                            <div class="form-group">
+                                <label>Notes</label>
+                                <textarea name="notes" rows="5">${this.escapeHtml(book.notes || '')}</textarea>
+                            </div>
+                        </div>
+
+                        <!-- Covers Tab -->
+                        <div id="covers-tab" class="tab-content">
+                            <div class="form-group">
+                                <label>Upload Cover Image</label>
+                                <input type="file" id="cover-upload" accept="image/*" onchange="app.handleEditBookCoverUpload(event)">
+                                <p class="help-text">Select an image file to upload as the book cover. It will be uploaded when you save the book.</p>
+                            </div>
+                            <div id="current-covers" class="current-covers">
+                                ${this.renderCurrentCovers(book)}
+                            </div>
+                            <input type="hidden" name="covers" value="${this.escapeHtml(book.covers || '')}">
+                        </div>
+
+                        <!-- Links Tab -->
+                        <div id="links-tab" class="tab-content">
+                            <p>External links will be implemented in a future story.</p>
+                            <textarea name="links" rows="2" placeholder="JSON array of URLs">${this.escapeHtml(book.links || '')}</textarea>
+                        </div>
+
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary">Save Changes</button>
+                            <button type="button" class="btn btn-secondary" onclick="app.cancelEdit()">
+                                Cancel
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        `;
+    }
+
+    cancelEdit() {
+        this.editingBookId = null;
+        this.pendingEditCoverFile = null; // Clear any pending cover file
+        this.pendingImportedCoverPathEdit = null;
+        this.editAutofillSourceLabel = null;
+        this.render('library');
+    }
+
+    switchTab(tabName) {
+        // Hide all tab contents
+        document.querySelectorAll('.tab-content').forEach(content => {
+            content.classList.remove('active');
+        });
+        // Remove active class from all tab buttons
+        document.querySelectorAll('.tab-button').forEach(button => {
+            button.classList.remove('active');
+        });
+        // Show selected tab content
+        document.getElementById(tabName + '-tab').classList.add('active');
+        // Add active class to clicked button
+        event.target.classList.add('active');
+    }
+
+    async saveBook(form) {
+        const data = new FormData(form);
+        const typeMetadata = {};
+        form.querySelectorAll('[name^="meta_"]').forEach(field => {
+            const key = field.name.substring(5);
+            if (field.type === 'checkbox') {
+                typeMetadata[key] = field.checked;
+            } else if (field.value !== '') {
+                typeMetadata[key] = field.value;
+            }
+        });
+        const bookData = {
+            media_type: data.get('media_type') || undefined,
+            title: data.get('title'),
+            subtitle: data.get('subtitle') || null,
+            isbn: data.get('isbn') || null,
+            genre: data.get('genre') || null,
+            collection_status: data.get('collection_status') === 'true',
+            location: data.get('location') || null,
+            quantity: data.get('quantity') ? parseInt(data.get('quantity')) : null,
+            authors: data.get('authors') || null,
+            publication_year: data.get('publication_year') ?
+                parseInt(data.get('publication_year')) : null,
+            publisher: data.get('publisher') || null,
+            language: data.get('language') || null,
+            country: data.get('country') || null,
+            format: data.get('format') || null,
+            pages: data.get('pages') ?
+                parseInt(data.get('pages')) : null,
+            series: data.get('series') || null,
+            issue_no: data.get('issue_no') || null,
+            edition: data.get('edition') || null,
+            printed_by: data.get('printed_by') || null,
+            width: data.get('width') || null,
+            height: data.get('height') || null,
+            original_title: data.get('original_title') || null,
+            original_subtitle: data.get('original_subtitle') || null,
+            original_publisher: data.get('original_publisher') || null,
+            original_publish_date: data.get('original_publish_date') || null,
+            original_country: data.get('original_country') || null,
+            original_language: data.get('original_language') || null,
+            extras: data.get('extras') || null,
+            owner: data.get('owner') || null,
+            condition: data.get('condition') || null,
+            signed_by: data.get('signed_by') || null,
+            current_value: data.get('current_value') || null,
+            read_it: data.get('read_it') === 'true',
+            reading_dates: data.get('reading_dates') || null,
+            tags: data.get('tags') || null,
+            acquisition_date: data.get('acquisition_date') || null,
+            acquisition_source: data.get('acquisition_source') || null,
+            acquisition_price: data.get('acquisition_price') || null,
+            rating: data.get('rating') ?
+                parseInt(data.get('rating')) : null,
+            plot: data.get('plot') || null,
+            notes: data.get('notes') || null,
+            characters: data.get('characters') || null,
+            covers: data.get('covers') || null,
+            links: this.normalizeLinks(data.get('links')),
+            subjects: data.get('subjects') || null,
+            rare: data.has('rare')
+        };
+
+        if (this.pendingImportedCoverPath) {
+            bookData.covers = JSON.stringify([this.pendingImportedCoverPath]);
+        }
+
+        try {
+            const response = await catalogClient.fetch(`${API_BASE}/items`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(bookData)
+            });
+
+            if (response.ok) {
+                const newBook = await response.json();
+                if (Object.keys(typeMetadata).length > 0) {
+                    const metadataResponse = await catalogClient.fetch(`${API_BASE}/items/${newBook.id}/metadata`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(typeMetadata)
+                    });
+                    if (!metadataResponse.ok) {
+                        throw new Error(`Failed to save book metadata (${metadataResponse.status})`);
+                    }
+                }
+                // Add pending authors to the new book
+                for (const author of this.pendingAuthors) {
+                    console.log('Adding author:', author);
+                    const addResponse = await catalogClient.fetch(`${API_BASE}/items/${newBook.id}/people`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(author)
+                    });
+                    console.log('Add author response:', addResponse.status);
+                }
+                this.pendingAuthors = []; // Clear pending authors
+
+                // Upload pending cover if any
+                if (this.pendingCoverFile) {
+                    const formData = new FormData();
+                    formData.append('cover', this.pendingCoverFile);
+                    try {
+                        const coverResponse = await catalogClient.fetch(`${API_BASE}/items/${newBook.id}/covers`, {
+                            method: 'POST',
+                            body: formData
+                        });
+                        if (coverResponse.ok) {
+                            console.log('Cover uploaded successfully for new book');
+                        } else {
+                            console.error('Failed to upload cover for new book');
+                        }
+                    } catch (error) {
+                        console.error('Error uploading cover for new book:', error);
+                    }
+                    this.pendingCoverFile = null; // Clear pending cover
+                }
+
+                this.pendingImportedCoverPath = null;
+
+                this.hideForm();
+                await this.loadBooks();
+            } else {
+                alert('Error saving book');
+            }
+        } catch (error) {
+            console.error('Error saving book:', error);
+            alert('Error saving book');
+        }
+    }
+
+    async updateBook(bookId, form) {
+        if (form.dataset.enrichmentStale) {
+            alert('Copy any unsaved edits, then cancel and reopen the editor before saving. The last metadata update could not be verified.');
+            return;
+        }
+        const data = new FormData(form);
+        const existingItem = this.books.find(item => item.id === bookId);
+        const rareCheckbox = form.querySelector('input[name="rare"][type="checkbox"]');
+        const typeMetadata = {};
+        form.querySelectorAll('[name^="meta_"]').forEach(field => {
+            const key = field.name.substring(5);
+            typeMetadata[key] = field.type === 'checkbox'
+                ? field.checked
+                : (field.value === '' ? null : field.value);
+        });
+        const bookData = {
+            media_type: data.get('media_type') || undefined,
+            title: data.get('title'),
+            subtitle: data.get('subtitle') || null,
+            isbn: data.get('isbn') || null,
+            genre: data.get('genre') || null,
+            collection_status: data.get('collection_status') === 'true',
+            location: data.get('location') || null,
+            quantity: data.get('quantity') ? parseInt(data.get('quantity')) : null,
+            authors: data.get('authors') || null,
+            publication_year: data.get('publication_year') ?
+                parseInt(data.get('publication_year')) : null,
+            publisher: data.get('publisher') || null,
+            language: data.get('language') || null,
+            country: data.get('country') || null,
+            format: data.get('format') || null,
+            pages: data.get('pages') ?
+                parseInt(data.get('pages')) : null,
+            series: data.get('series') || null,
+            issue_no: data.get('issue_no') || null,
+            edition: data.get('edition') || null,
+            printed_by: data.get('printed_by') || null,
+            width: data.get('width') || null,
+            height: data.get('height') || null,
+            original_title: data.get('original_title') || null,
+            original_subtitle: data.get('original_subtitle') || null,
+            original_publisher: data.get('original_publisher') || null,
+            original_publish_date: data.get('original_publish_date') || null,
+            original_country: data.get('original_country') || null,
+            original_language: data.get('original_language') || null,
+            extras: data.get('extras') || null,
+            owner: data.get('owner') || null,
+            condition: data.get('condition') || null,
+            signed_by: data.get('signed_by') || null,
+            current_value: data.get('current_value') || null,
+            read_it: data.get('read_it') === 'true',
+            reading_dates: data.get('reading_dates') || null,
+            tags: data.get('tags') || null,
+            acquisition_date: data.get('acquisition_date') || null,
+            acquisition_source: data.get('acquisition_source') || null,
+            acquisition_price: data.get('acquisition_price') || null,
+            rating: data.get('rating') ?
+                parseInt(data.get('rating')) : null,
+            plot: data.get('plot') || null,
+            notes: data.get('notes') || null,
+            characters: data.get('characters') || null,
+            links: this.normalizeLinks(data.get('links')),
+            subjects: data.get('subjects') || null,
+            rare: rareCheckbox ? rareCheckbox.checked : (existingItem?.rare ?? false)
+        };
+
+        // Handle cover changes
+        if (this.pendingCoverRemoval) {
+            bookData.covers = null;
+        }
+
+        if (this.pendingImportedCoverPathEdit) {
+            bookData.covers = JSON.stringify([this.pendingImportedCoverPathEdit]);
+            this.pendingCoverRemoval = false;
+        }
+
+        try {
+            const response = await catalogClient.fetch(`${API_BASE}/items/${bookId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(bookData)
+            });
+
+            if (response.ok) {
+                if (Object.keys(typeMetadata).length > 0) {
+                    const metadataResponse = await catalogClient.fetch(`${API_BASE}/items/${bookId}/metadata`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(typeMetadata)
+                    });
+                    if (!metadataResponse.ok) {
+                        throw new Error(`Failed to update media metadata (${metadataResponse.status})`);
+                    }
+                }
+
+                // Upload pending cover if any
+                if (this.pendingEditCoverFile) {
+                    console.log('Uploading pending cover for edited book');
+                    const formData = new FormData();
+                    formData.append('cover', this.pendingEditCoverFile);
+                    try {
+                        const coverResponse = await catalogClient.fetch(`${API_BASE}/items/${bookId}/covers`, {
+                            method: 'POST',
+                            body: formData
+                        });
+                        if (coverResponse.ok) {
+                            console.log('Cover uploaded successfully for edited book');
+                        } else {
+                            console.error('Failed to upload cover for edited book, status:', coverResponse.status);
+                        }
+                    } catch (error) {
+                        console.error('Error uploading cover for edited book:', error);
+                    }
+                    this.pendingEditCoverFile = null; // Clear pending cover
+                } else {
+                    console.log('No pending cover to upload');
+                }
+
+                this.pendingCoverRemoval = false; // Clear pending removal flag
+                this.pendingImportedCoverPathEdit = null;
+                this.editAutofillSourceLabel = null;
+                if (form.id === 'edit-item-form') {
+                    await this.syncContributorsForEdit(bookId);
+                } else {
+                    // Preserve the catalog-search-specific legacy book workflow.
+                    await this.syncAuthorsForEdit(bookId);
+                }
+                this.hideForm();
+                await this.loadBooks();
+                // Find updated book and set it as selected to show detail view
+                this.selectedBook = this.books.find(b => b.id === bookId);
+                if (this.selectedBook) {
+                    const metadataResponse = await catalogClient.fetch(`${API_BASE}/items/${bookId}/metadata`);
+                    this.selectedBook.type_metadata = metadataResponse.ok ? await metadataResponse.json() : {};
+                }
+                this.editingBookId = null;
+                this.render('library');
+                // Load authors for the detail view
+                await this.loadBookAuthors(bookId);
+            } else {
+                alert('Error updating book');
+            }
+        } catch (error) {
+            console.error('Error updating book:', error);
+            alert('Error updating book');
+        }
+    }
+
+    async deleteBook(bookId) {
+        if (!confirm('Are you sure you want to delete this book?')) return;
+
+        try {
+            const response = await catalogClient.fetch(`${API_BASE}/items/${bookId}`, {
+                method: 'DELETE'
+            });
+
+            console.log('Delete response status:', response.status, 'ok:', response.ok);
+
+            if (response.status === 200 || response.status === 204) {
+                // Clear selected book and re-render library (which will loadBooks)
+                this.selectedBook = null;
+                this.editingBookId = null;
+                this.render('library');
+            } else {
+                const errorData = await response.json();
+                console.error('Delete error response:', errorData);
+                alert('Error deleting book: ' + (errorData.detail || 'Unknown error'));
+            }
+        } catch (error) {
+            console.error('Error deleting book:', error);
+            alert('Error deleting book: ' + error.message);
+        }
+    }
+
+    async uploadCover(bookId, fileInput) {
+        const file = fileInput.files[0];
+        if (!file) return alert('Please select a file');
+
+        const formData = new FormData();
+        formData.append('cover', file);
+
+        try {
+            const response = await catalogClient.fetch(`${API_BASE}/items/${bookId}/covers`, {
+                method: 'POST',
+                body: formData
+            });
+
+            if (response.ok) {
+                alert('Cover uploaded successfully');
+                // Reload books and update display
+                await this.loadBooks();
+                const updatedBook = this.books.find(b => b.id === bookId);
+                if (updatedBook) {
+                    document.getElementById('current-covers').innerHTML = this.renderCurrentCovers(updatedBook);
+                    // Update the hidden covers input field
+                    const coversInput = document.querySelector('input[name="covers"]');
+                    if (coversInput) {
+                        coversInput.value = updatedBook.covers || '';
+                    }
+                }
+            } else {
+                alert('Upload failed');
+            }
+        } catch (error) {
+            console.error('Upload error:', error);
+            alert('Upload error: ' + error.message);
+        }
+    }
+
+    handleNewBookCoverUpload(event) {
+        const file = event.target.files[0];
+        if (file) {
+            this.pendingCoverFile = file;
+            this.pendingImportedCoverPath = null;
+            const coversInput = document.querySelector('#book-form input[name="covers"]');
+            if (coversInput) {
+                coversInput.value = '';
+            }
+            // Show preview
+            const container = document.getElementById('new-book-current-covers');
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                container.innerHTML = `
+                    <h4>Selected Cover</h4>
+                    <div class="cover-preview">
+                        <img src="${this.escapeHtml(e.target.result)}" alt="Selected cover" class="cover-preview-img">
+                        <button type="button" class="btn btn-danger btn-sm" onclick="app.removePendingCover()">Remove</button>
+                    </div>
+                `;
+            };
+            reader.readAsDataURL(file);
+        }
+    }
+
+    removePendingCover() {
+        this.pendingCoverFile = null;
+        document.getElementById('new-book-cover-upload').value = '';
+        document.getElementById('new-book-current-covers').innerHTML = '<p class="no-covers">No cover image selected yet.</p>';
+    }
+
+    handleEditBookCoverUpload(event) {
+        const file = event.target.files[0];
+        if (file) {
+            this.pendingEditCoverFile = file;
+            this.pendingCoverRemoval = false; // Cancel any pending removal
+            // Show preview
+            const container = document.getElementById('current-covers');
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                container.innerHTML = `
+                    <h4>New Cover Selected</h4>
+                    <div class="cover-preview">
+                        <img src="${this.escapeHtml(e.target.result)}" alt="New cover" class="cover-preview-img">
+                        <button type="button" class="btn btn-danger btn-sm" onclick="app.removePendingEditCover()">Remove</button>
+                    </div>
+                    <p class="help-text">Cover will be uploaded when you save the book.</p>
+                `;
+            };
+            reader.readAsDataURL(file);
+        }
+    }
+
+    removePendingEditCover() {
+        this.pendingEditCoverFile = null;
+        this.pendingCoverRemoval = false; // Cancel any pending removal since we're going back to original
+        document.getElementById('cover-upload').value = '';
+        // Re-show current covers
+        const bookId = this.editingBookId;
+        if (bookId) {
+            const book = this.books.find(b => b.id === bookId);
+            if (book) {
+                document.getElementById('current-covers').innerHTML = this.renderCurrentCovers(book);
+            }
+        }
+    }
+
+    markCoverForRemoval() {
+        this.pendingCoverRemoval = true;
+        // Hide the current cover preview
+        document.getElementById('current-covers').innerHTML = '<p class="no-covers">Cover will be removed when you save the book.</p>';
+    }
+
+    async removeCover(coverPath) {
+        if (!confirm('Are you sure you want to remove this cover?')) return;
+
+        try {
+            const response = await catalogClient.fetch(`${API_BASE}/covers/${encodeURIComponent(coverPath)}`, {
+                method: 'DELETE'
+            });
+
+            if (response.ok) {
+                alert('Cover removed successfully');
+                // Reload books and update display
+                await this.loadBooks();
+                const bookId = this.editingBookId;
+                if (bookId) {
+                    const updatedBook = this.books.find(b => b.id === bookId);
+                    if (updatedBook) {
+                        document.getElementById('current-covers').innerHTML = this.renderCurrentCovers(updatedBook);
+                        // Update the hidden covers input field
+                        const coversInput = document.querySelector('input[name="covers"]');
+                        if (coversInput) {
+                            coversInput.value = updatedBook.covers || '';
+                        }
+                    }
+                }
+            } else {
+                alert('Remove failed');
+            }
+        } catch (error) {
+            console.error('Remove error:', error);
+            alert('Remove error: ' + error.message);
+        }
+    }
+
+    hideForm() {
+        this.photoIntake?.close();
+        this.photoReceipt?.close();
+        const container = document.getElementById('book-form-container');
+        if (container) {
+            container.innerHTML = '';
+            container.classList.remove('active');
+        }
+        // Remove all modal overlays
+        const overlays = document.querySelectorAll('.modal-overlay');
+        overlays.forEach(overlay => overlay.remove());
+        this.releaseModalFocus();
+        this.pendingCoverFile = null;
+        this.pendingEditCoverFile = null;
+        this.pendingImportedCoverPath = null;
+        this.pendingImportedCoverPathEdit = null;
+        this.editingBookId = null;
+        this.lastAutofillData = null;
+        this.activeBookSearchMode = 'add';
+        this.searchEditBookId = null;
+        this.pendingSearchApplyResult = null;
+        this.editSearchSnapshot = null;
+    }
+
+    // ============== Book-Author Management ==============
+
+    async loadBookAuthors(bookId) {
+        const revision = this.renderRevision;
+        const generation = catalogClient.generation;
+        // Load authors for read-only detail view (both old and new panel)
+        await new Promise(resolve => setTimeout(resolve, 50));
+
+        // Ensure people are loaded
+        if (this.people.length === 0) {
+            await this.loadPeopleOnly();
+        }
+
+        try {
+            const response = await catalogClient.fetch(`${API_BASE}/items/${bookId}/people`);
+            const bookPeople = await response.json();
+            if (revision !== this.renderRevision || generation !== catalogClient.generation || this.selectedBook?.id !== bookId) return;
+            this.displayBookAuthorsReadOnly(bookId, bookPeople);
+            this.displayBookAuthorsReadOnlyPanel(bookId, bookPeople);
+        } catch (error) {
+            console.error('Error loading book authors:', error);
+            const section = document.getElementById('book-authors-section');
+            if (section) {
+                section.innerHTML = '<p class="error">Error loading authors</p>';
+            }
+            const sectionPanel = document.getElementById('book-authors-section-panel');
+            if (sectionPanel) {
+                sectionPanel.innerHTML = '<p class="error">Error loading authors</p>';
+            }
+        }
+    }
+
+    async loadBookAuthorsForEdit(bookId) {
+        // Load authors for edit form
+        const section = document.getElementById('edit-book-authors-section');
+        if (!section) return; // DOM not ready yet
+
+        // Clear section immediately to prevent stale content
+        section.innerHTML = '<p style="color: #999;">Loading authors...</p>';
+
+        // Ensure people are loaded
+        if (this.people.length === 0) {
+            await this.loadPeopleOnly();
+        }
+
+        try {
+            const response = await catalogClient.fetch(`${API_BASE}/items/${bookId}/people`);
+            const bookPeople = await response.json();
+
+            this.originalAuthorsForEdit = bookPeople.filter(bp => bp.role_type === 'author').map(bp => bp.person_id);
+            this.pendingAuthorsForEdit = [...this.originalAuthorsForEdit];
+
+            // Make sure section still exists and target element matches
+            const currentSection = document.getElementById('edit-book-authors-section');
+            if (currentSection) {
+                this.displayBookAuthorsEditable(bookId, null);
+            }
+        } catch (error) {
+            console.error('Error loading book authors:', error);
+            const section = document.getElementById('edit-book-authors-section');
+            if (section) {
+                section.innerHTML = '<p class="error">Error loading authors</p>';
+            }
+        }
+    }
+
+    displayBookAuthorsForNewBook() {
+        // Editable display for add book form (with add/remove buttons)
+        const section = document.getElementById('add-book-authors-section');
+        if (!section) return;
+
+        const authors = this.pendingAuthors;
+
+        let html = '<div class="book-authors">';
+        html += '<h3>People & Roles</h3>';
+
+        if (authors.length === 0) {
+            html += '<p class="empty-authors">No authors assigned</p>';
+        } else {
+            html += '<div class="author-list">';
+            authors.forEach((author, index) => {
+                const person = this.people.find(p => p.id === author.person_id);
+                const personName = person ? person.name : `Person #${author.person_id}`;
+                html += `
+                    <div class="contributor-item">
+                        <strong>${this.escapeHtml(personName)}</strong>
+                        <select onchange="app.updatePendingBookContributor(${index}, 'role_type', this.value)">
+                            ${this.contributorRoleOptions('book', author.role_type || 'author')}
+                        </select>
+                        <input type="text" placeholder="Character / credited as"
+                               value="${this.escapeHtml(author.character_name || '')}"
+                               oninput="app.updatePendingBookContributor(${index}, 'character_name', this.value)">
+                        <button type="button" class="btn-remove" onclick="app.removePendingAuthor(${index})" title="Remove contributor">×</button>
+                    </div>
+                `;
+            });
+            html += '</div>';
+        }
+
+        // Add author dropdown
+        html += `<div class="add-author-section">
+            <button type="button" class="btn btn-small btn-secondary" onclick="app.showAddAuthorDropdownForNewBook()">
+                + Add Person
+            </button>
+            <div id="add-author-dropdown-new" class="add-author-dropdown" style="display: none;">
+                <select onchange="app.addPendingAuthor(this.value); this.value = '';">
+                    <option value="">Select a person...</option>
+                    ${this.people.map(person => {
+                        const alreadyAuthor = this.pendingAuthors.some(a => a.person_id === person.id);
+                        if (alreadyAuthor) return '';
+                        return `<option value="${Number(person.id)}">${this.escapeHtml(person.name)}</option>`;
+                    }).join('')}
+                </select>
+            </div>
+        </div>`;
+
+        html += '</div>';
+        section.innerHTML = html;
+    }
+
+    displayBookAuthorsEditable(bookId, bookPeople) {
+        // Editable display for edit form (with add/remove buttons)
+        const section = document.getElementById('edit-book-authors-section');
+        if (!section) return;
+
+        // Ensure clean render - no duplicates by completely replacing content
+        section.innerHTML = ''; // Clear first
+
+        const authors = this.pendingAuthorsForEdit.map(id => ({person_id: id}));
+
+        let html = '<div class="book-authors">';
+        html += '<h3>Authors</h3>';
+
+        if (authors.length === 0) {
+            html += '<p class="empty-authors">No authors assigned</p>';
+        } else {
+            html += '<div class="author-list">';
+            authors.forEach((author, index) => {
+                const person = this.people.find(p => p.id === author.person_id);
+                const personName = person ? person.name : `Person #${author.person_id}`;
+                html += `
+                    <div class="author-item">
+                        <span>${this.escapeHtml(personName)}</span>
+                        <button type="button" class="btn-remove" onclick="event.preventDefault(); app.removePendingAuthorForEdit(${index})" title="Remove author">×</button>
+                    </div>
+                `;
+            });
+            html += '</div>';
+        }
+
+        // Add author dropdown
+        html += `<div class="add-author-section">
+            <button type="button" class="btn btn-small btn-secondary" onclick="app.showAddAuthorDropdown(${Number(bookId)})">
+                + Add Author
+            </button>
+            <div id="add-author-dropdown-${Number(bookId)}" class="add-author-dropdown" style="display: none;">
+                <select onchange="app.addPendingAuthorForEdit(this.value); this.value = '';">
+                    <option value="">Select a person...</option>
+                    ${this.people.map(person => {
+                        const alreadyAuthor = this.pendingAuthorsForEdit.includes(person.id);
+                        if (alreadyAuthor) return '';
+                        return `<option value="${Number(person.id)}">${this.escapeHtml(person.name)}</option>`;
+                    }).join('')}
+                </select>
+                ${this.people.length === 0 ? '<p class="hint">No people available. Create one on the People page.</p>' : ''}
+            </div>
+        </div>`;
+
+        html += '</div>';
+        section.innerHTML = html;
+    }
+
+    removePendingAuthorForEdit(index) {
+        this.pendingAuthorsForEdit.splice(index, 1);
+        this.displayBookAuthorsEditable(this.editingBookId, null);
+    }
+
+    addPendingAuthorForEdit(personId) {
+        const id = parseInt(personId);
+        if (id && !this.pendingAuthorsForEdit.includes(id)) {
+            this.pendingAuthorsForEdit.push(id);
+            this.displayBookAuthorsEditable(this.editingBookId, null);
+        }
+        // Hide dropdown after adding
+        const dropdown = document.getElementById(`add-author-dropdown-${this.editingBookId}`);
+        if (dropdown) dropdown.style.display = 'none';
+    }
+
+    displayBookAuthorsReadOnly(bookId, bookPeople) {
+        // Read-only display for detail view (no add/remove buttons)
+        const section = document.getElementById('book-authors-section');
+        if (!section) return;
+
+        let html = '<div class="book-authors">';
+        html += '<h3>People & Credits</h3>';
+
+        if (bookPeople.length === 0) {
+            html += '<p class="empty-authors">No contributors assigned</p>';
+        } else {
+            html += '<div class="author-list">';
+            bookPeople.forEach(contributor => {
+                const person = this.people.find(p => p.id === contributor.person_id);
+                const personName = person ? person.name : `Person #${contributor.person_id}`;
+                const role = contributor.role_type.replaceAll('_', ' ');
+                const character = contributor.character_name
+                    ? ` · ${this.escapeHtml(contributor.character_name)}`
+                    : '';
+                html += `
+                    <div class="author-item">
+                        <span>${this.escapeHtml(personName)} — ${this.escapeHtml(role)}${character}</span>
+                    </div>
+                `;
+            });
+            html += '</div>';
+        }
+
+        html += '</div>';
+        section.innerHTML = html;
+    }
+
+    displayBookAuthorsReadOnlyPanel(bookId, bookPeople) {
+        // Read-only display for detail panel (same as above, but for panel section)
+        const section = document.getElementById('book-authors-section-panel');
+        if (!section) return;
+
+        let html = '<div class="book-authors">';
+        html += '<h3>People & Credits</h3>';
+
+        if (bookPeople.length === 0) {
+            html += '<p class="empty-authors">No contributors assigned</p>';
+        } else {
+            html += '<div class="author-list">';
+            bookPeople.forEach(contributor => {
+                const person = this.people.find(p => p.id === contributor.person_id);
+                const personName = person ? person.name : `Person #${contributor.person_id}`;
+                const role = contributor.role_type.replaceAll('_', ' ');
+                const character = contributor.character_name
+                    ? ` · ${this.escapeHtml(contributor.character_name)}`
+                    : '';
+                html += `<div class="author-item"><span>${this.escapeHtml(personName)} — ${this.escapeHtml(role)}${character}</span></div>`;
+            });
+            html += '</div>';
+        }
+
+        html += '</div>';
+        section.innerHTML = html;
+    }
+
+    showAddAuthorDropdown(bookId) {
+        const dropdown = document.getElementById(`add-author-dropdown-${bookId}`);
+        if (dropdown) {
+            dropdown.style.display = dropdown.style.display === 'none' ? 'block' : 'none';
+        }
+    }
+
+    showAddAuthorDropdownForNewBook() {
+        const dropdown = document.getElementById('add-author-dropdown-new');
+        if (dropdown) {
+            dropdown.style.display = dropdown.style.display === 'none' ? 'block' : 'none';
+        }
+    }
+
+    addPendingAuthor(personId) {
+        // Add author to pending list for new book
+        const id = parseInt(personId);
+        if (id && !this.pendingAuthors.some(a => a.person_id === id)) {
+            this.pendingAuthors.push({ person_id: id, role_type: 'author' });
+            this.displayBookAuthorsForNewBook();
+        }
+        // Hide dropdown
+        const dropdown = document.getElementById('add-author-dropdown-new');
+        if (dropdown) dropdown.style.display = 'none';
+    }
+
+    removePendingAuthor(index) {
+        // Remove author from pending list
+        this.pendingAuthors.splice(index, 1);
+        this.displayBookAuthorsForNewBook();
+    }
+
+    async selectAuthorToAdd(bookId, personId) {
+        if (!personId) return;
+
+        try {
+            const response = await catalogClient.fetch(`${API_BASE}/items/${bookId}/people`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    person_id: parseInt(personId),
+                    role_type: 'author'
+                })
+            });
+
+            if (response.ok) {
+                // Refresh the correct view based on current context
+                if (this.editingBookId === bookId) {
+                    // We're in edit view - refresh edit view
+                    await this.loadBookAuthorsForEdit(bookId);
+                    // Hide dropdown after selection
+                    const dropdown = document.getElementById(`add-author-dropdown-${bookId}`);
+                    if (dropdown) dropdown.style.display = 'none';
+                } else {
+                    // We're in detail view - refresh detail view
+                    await this.loadBookAuthors(bookId);
+                }
+            } else {
+                alert('Error adding author to book');
+            }
+        } catch (error) {
+            console.error('Error adding author:', error);
+            alert('Error adding author: ' + error.message);
+        }
+    }
+
+    async removeAuthorFromBook(bookId, personId) {
+        if (!confirm('Remove this author from the book?')) return;
+
+        try {
+            const response = await catalogClient.fetch(`${API_BASE}/items/${bookId}/people/${personId}`, {
+                method: 'DELETE'
+            });
+
+            if (response.status === 200 || response.status === 204) {
+                // Immediately refresh the correct view without leaving context
+                if (this.editingBookId === bookId) {
+                    // We're in edit view - stay in edit view and refresh
+                    // Force a slight delay to ensure DOM is ready
+                    await new Promise(resolve => setTimeout(resolve, 200));
+                    await this.loadBookAuthorsForEdit(bookId);
+                } else {
+                    // We're in detail view - stay in detail view and refresh
+                    await this.loadBookAuthors(bookId);
+                }
+            } else {
+                const errorData = await response.json();
+                alert('Error removing author: ' + (errorData.detail || 'Unknown error'));
+            }
+        } catch (error) {
+            console.error('Error removing author:', error);
+            alert('Error removing author: ' + error.message);
+        }
+    }
+
+    async syncAuthorsForEdit(bookId) {
+        if (!this.originalAuthorsForEdit || !this.pendingAuthorsForEdit) return;
+
+        const toAdd = this.pendingAuthorsForEdit.filter(id => !this.originalAuthorsForEdit.includes(id));
+        const toRemove = this.originalAuthorsForEdit.filter(id => !this.pendingAuthorsForEdit.includes(id));
+
+        console.log('Syncing authors:', { toAdd, toRemove });
+
+        for (const id of toAdd) {
+            try {
+                const response = await catalogClient.fetch(`${API_BASE}/items/${bookId}/people`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ person_id: id, role_type: 'author' })
+                });
+                if (!response.ok) console.error('Failed to add author', id);
+                else console.log('Added author', id);
+            } catch (error) {
+                console.error('Error adding author', id, error);
+            }
+        }
+
+        for (const id of toRemove) {
+            try {
+                const response = await catalogClient.fetch(`${API_BASE}/items/${bookId}/people/${id}`, { method: 'DELETE' });
+                if (!response.ok) console.error('Failed to remove author', id);
+                else console.log('Removed author', id);
+            } catch (error) {
+                console.error('Error removing author', id, error);
+            }
+        }
+
+        // Clear
+        this.originalAuthorsForEdit = null;
+        this.pendingAuthorsForEdit = null;
+    }
+
+
+
+    renderBookCover(book) {
+        let covers = [];
+        if (book.covers) {
+            if (typeof book.covers === 'string') {
+                if (book.covers.trim() === '') {
+                    // Empty string means no covers
+                    covers = [];
+                } else {
+                    try {
+                        const parsed = JSON.parse(book.covers);
+                        if (Array.isArray(parsed)) {
+                            covers = parsed;
+                        }
+                    } catch (e) {
+                        console.error('Error parsing covers:', e);
+                        covers = [];
+                    }
+                }
+            } else if (Array.isArray(book.covers)) {
+                covers = book.covers;
+            }
+        }
+
+        if (covers && covers.length > 0) {
+            const coverPath = covers[0];
+            // Skip absolute paths (not portable) - only use relative paths from media/covers/
+            if (coverPath.startsWith('C:') || coverPath.startsWith('/') || coverPath.startsWith('\\')) {
+                return '<div class="book-cover-placeholder">📖</div>';
+            }
+            return `<span class="catalog-cover-pending" aria-hidden="true">📖</span><img data-catalog-media="${this.escapeHtml(coverPath)}" alt="Book cover" class="book-cover" onerror="this.style.display='none'">`;
+        }
+        return '<div class="book-cover-placeholder">📖</div>';
+    }
+
+    renderBookCoverSmall(book) {
+        let covers = [];
+        if (book.covers && typeof book.covers === 'string' && book.covers.trim()) {
+            try {
+                const parsed = JSON.parse(book.covers);
+                if (Array.isArray(parsed) && parsed.length > 0 && typeof parsed[0] === 'string') {
+                    covers = parsed;
+                }
+            } catch (e) {
+                console.error('Error parsing covers:', book.covers, e);
+                covers = [];
+            }
+        }
+
+        if (covers && covers.length > 0) {
+            const coverPath = covers[0];
+            // Skip absolute paths (not portable) - only use relative paths from media/covers/
+            if (coverPath.startsWith('C:') || coverPath.startsWith('/') || coverPath.startsWith('\\')) {
+                return '<div class="book-card-cover-placeholder">📖</div>';
+            }
+            return `<span class="catalog-cover-pending" aria-hidden="true">📖</span><img data-catalog-media="${this.escapeHtml(coverPath)}" alt="Book cover" class="book-card-cover-img" onerror="this.style.display='none'">`;
+        }
+        return '<div class="book-card-cover-placeholder">📖</div>';
+    }
+
+    renderCurrentCovers(book) {
+        let covers = [];
+        if (book.covers) {
+            if (typeof book.covers === 'string') {
+                if (book.covers.trim() === '') {
+                    // Empty string means no covers
+                    covers = [];
+                } else {
+                    try {
+                        const parsed = JSON.parse(book.covers);
+                        if (Array.isArray(parsed)) {
+                            covers = parsed;
+                        }
+                    } catch (e) {
+                        console.error('Error parsing covers:', e);
+                        covers = [];
+                    }
+                }
+            } else if (Array.isArray(book.covers)) {
+                covers = book.covers;
+            }
+        }
+
+        if (covers && covers.length > 0) {
+            return `
+                <h4>Current Cover</h4>
+                <div class="cover-preview">
+                    <img data-catalog-media="${this.escapeHtml(covers[0])}" alt="Book cover" class="cover-preview-img" onerror="this.style.display='none'">
+                    <button type="button" class="btn btn-danger btn-sm" onclick="app.markCoverForRemoval()">Remove</button>
+                </div>
+            `;
+        }
+        return '<p class="no-covers">No cover image uploaded yet.</p>';
+    }
+
+    getMediaTypeLabel(mediaType) {
+        const labels = {
+            'book': 'Könyv',
+            'comic': 'Képregény',
+            'movie': 'Film',
+            'game': 'Játék',
+            'music': 'Zene',
+            'board_game': 'Társasjáték'
+        };
+        return labels[mediaType] || 'Tétel';
+    }
+
+    updatePendingBookContributor(index, field, value) {
+        if (!this.pendingAuthors[index]) return;
+        this.pendingAuthors[index][field] = value || null;
+    }
+
+    renderMediaTypeSelect(selectedType = 'book') {
+        const types = ['book', 'comic', 'movie', 'game', 'music', 'board_game'];
+        return `
+            <div class="form-group">
+                <label>Media Type</label>
+                <select aria-label="Media Type" disabled>
+                    ${types.map(type => `
+                        <option value="${type}" ${type === selectedType ? 'selected' : ''}>
+                            ${this.getMediaTypeLabel(type)}
+                        </option>
+                    `).join('')}
+                </select>
+                <p class="help-text">The media type is fixed after creation so its field set stays consistent.</p>
+            </div>
+        `;
+    }
+
+    filterByMediaType(mediaType) {
+        this.currentMediaTypeFilter = mediaType;
+        document.querySelectorAll('.media-filter-button').forEach(button => {
+            button.classList.toggle(
+                'active',
+                button.textContent.trim() === (mediaType === 'all' ? 'Összes' : this.getMediaTypeLabel(mediaType))
+            );
+        });
+        this.displayBooks();
+        if (this.isMobileTimeline() && this.isLibrarySidebarOpen) this.toggleLibrarySidebar();
+    }
+
+    toggleLibrarySidebar() {
+        if (window.CatalogShell) {
+            window.CatalogShell.toggleFilters();
+            return;
+        }
+        this.isLibrarySidebarOpen = !this.isLibrarySidebarOpen;
+        localStorage.setItem('librarySidebarOpen', String(this.isLibrarySidebarOpen));
+        if (this.isLibrarySidebarOpen && this.isMobileTimeline()) {
+            const detailPanel = document.querySelector('.library-detail-panel');
+            if (detailPanel?.classList.contains('open')) {
+                if (this.editingBookId !== null && !window.confirm('Discard this edit and open filters?')) {
+                    this.isLibrarySidebarOpen = false;
+                    localStorage.setItem('librarySidebarOpen', 'false');
+                    return;
+                }
+                this.selectedBook = null;
+                this.editingBookId = null;
+                detailPanel.classList.remove('open');
+            }
+        }
+
+        const sidebar = document.getElementById('library-sidebar');
+        const toggle = document.getElementById('library-sidebar-toggle');
+        if (sidebar) {
+            sidebar.classList.toggle('open', this.isLibrarySidebarOpen);
+            sidebar.setAttribute('aria-hidden', String(!this.isLibrarySidebarOpen));
+        }
+        if (toggle) {
+            toggle.setAttribute('aria-expanded', String(this.isLibrarySidebarOpen));
+        }
+        document.getElementById('library-mobile-filter')?.setAttribute('aria-expanded', String(this.isLibrarySidebarOpen));
+        this.syncLibraryPanels();
+    }
+
+    isMobileTimeline() {
+        // Kept as a compatibility method for older callers; all bundled skins
+        // now share the same mobile panel and back behaviour.
+        return window.matchMedia('(max-width: 960px)').matches;
+    }
+
+    handleBackNavigation() {
+        if (this.photoIntake?.active) {
+            this.hideForm();
+            return true;
+        }
+        if (window.catalogClient?.state !== 'ready') return false;
+        const form = document.getElementById('book-form-container');
+        if (form?.classList.contains('active')) {
+            if (form.querySelector('form') && !window.confirm('Elveted az űrlap módosításait?')) return true;
+            this.hideForm();
+            return true;
+        }
+        if (window.CatalogShell?.handleBack()) return true;
+        if (document.querySelector('.library-detail-panel.open')) {
+            this.backToLibrary();
+            return true;
+        }
+        if (this.isMobileTimeline() && this.isLibrarySidebarOpen) {
+            this.toggleLibrarySidebar();
+            return true;
+        }
+        return false;
+    }
+
+    filterByLetter(letter) {
+        this.libraryLetter = letter;
+        const buttons = document.querySelectorAll('.alpha-button');
+        buttons.forEach(btn => btn.classList.remove('active'));
+
+        const activeBtn = Array.from(buttons).find(btn => {
+            const btnText = btn.textContent.trim();
+            return btnText === letter.toUpperCase() || (letter === 'all' && btnText === 'Összes');
+        });
+
+        if (activeBtn) {
+            activeBtn.classList.add('active');
+        }
+
+        this.displayBooks();
+        if (this.isMobileTimeline() && this.isLibrarySidebarOpen) this.toggleLibrarySidebar();
+    }
+
+    searchLibrary(query) {
+        this.libraryQuery = query;
+        this.displayBooks();
+    }
+
+    toggleLibrarySearch() {
+        this.librarySearchOpen = !this.librarySearchOpen;
+        const row = document.getElementById('library-search-row');
+        if (row) row.hidden = !this.librarySearchOpen;
+        if (this.librarySearchOpen) document.getElementById('library-search')?.focus();
+        else { this.libraryQuery = ''; const field = document.getElementById('library-search'); if (field) field.value = ''; this.displayBooks(); }
+    }
+
+    setLibrarySort(value) {
+        if (!['recent', 'title', 'author', 'year'].includes(value)) return;
+        this.librarySort = value;
+        this.librarySortDirection = window.CatalogView.defaultDirection(value);
+        this.syncLibrarySortDirection();
+        this.displayBooks();
+    }
+
+    librarySortDirectionAttributes() {
+        const current = window.CatalogView.directionLabel(this.librarySort, this.librarySortDirection);
+        const next = window.CatalogView.directionLabel(this.librarySort, this.librarySortDirection === 'asc' ? 'desc' : 'asc');
+        return `aria-label="Rendezési irány: ${current}. Váltás: ${next}." title="${current}; váltás: ${next}" aria-pressed="${this.librarySortDirection === 'desc'}" data-direction="${this.librarySortDirection}"`;
+    }
+
+    librarySortDirectionContent() {
+        return `${window.CatalogView.icon(this.librarySortDirection === 'asc' ? 'ascending' : 'descending')}<span>${window.CatalogView.directionLabel(this.librarySort, this.librarySortDirection)}</span>`;
+    }
+
+    syncLibrarySortDirection() {
+        const button = document.getElementById('library-sort-direction');
+        if (!button) return;
+        const current = window.CatalogView.directionLabel(this.librarySort, this.librarySortDirection);
+        const next = window.CatalogView.directionLabel(this.librarySort, this.librarySortDirection === 'asc' ? 'desc' : 'asc');
+        button.setAttribute('aria-label', `Rendezési irány: ${current}. Váltás: ${next}.`);
+        button.title = `${current}; váltás: ${next}`;
+        button.setAttribute('aria-pressed', String(this.librarySortDirection === 'desc'));
+        button.dataset.direction = this.librarySortDirection;
+        button.innerHTML = this.librarySortDirectionContent();
+    }
+
+    toggleLibrarySortDirection() {
+        this.librarySortDirection = this.librarySortDirection === 'asc' ? 'desc' : 'asc';
+        this.syncLibrarySortDirection();
+        this.displayBooks();
+    }
+
+    setLibraryOwned(value) {
+        this.libraryOwnedOnly = Boolean(value);
+        this.libraryOwnership = this.libraryOwnedOnly ? 'owned' : 'all';
+        this.displayBooks();
+    }
+
+    resetLibraryFilters() {
+        this.libraryQuery = '';
+        this.libraryLetter = 'all';
+        this.currentMediaTypeFilter = 'all';
+        this.libraryOwnedOnly = false;
+        this.libraryOwnership = 'all';
+        const ownership = document.getElementById('library-ownership'); if (ownership) ownership.value = 'all';
+        const field = document.getElementById('library-search'); if (field) field.value = '';
+        document.querySelectorAll('.media-filter-button').forEach(button => button.classList.toggle('active', button.textContent.trim() === 'Összes'));
+        document.querySelectorAll('.alpha-button').forEach(button => button.classList.toggle('active', button.textContent.trim() === 'Összes'));
+        this.displayBooks();
+        if (this.isMobileTimeline() && this.isLibrarySidebarOpen) this.toggleLibrarySidebar();
+    }
+
+    syncLibraryPanels() {
+        if (this.currentPage !== 'library' || !document.querySelector('.library-page')) {
+            document.body.classList.remove('catalog-panel-open');
+            const header = document.getElementById('catalog-header'); if (header && !this.modalInertState) header.inert = false;
+            return;
+        }
+        window.CatalogShell?.releaseBackground();
+        window.CatalogShell?.mountFilters();
+        const detail = document.querySelector('.library-detail-panel');
+        if (this.isMobileTimeline() && this.isLibrarySidebarOpen && detail?.classList.contains('open')) {
+            this.isLibrarySidebarOpen = false;
+            document.getElementById('library-sidebar')?.classList.remove('open');
+        }
+        const mobilePanelOpen = this.isMobileTimeline() && Boolean(document.querySelector('.library-detail-panel.open'));
+        document.body.classList.toggle('catalog-panel-open', mobilePanelOpen);
+        document.querySelectorAll('.library-content,.library-mobile-actions,.library-header-banner').forEach(element => { element.inert = mobilePanelOpen; });
+        const header = document.getElementById('catalog-header'); if (header && !this.modalInertState) header.inert = mobilePanelOpen;
+        const sidebar = document.getElementById('library-sidebar'); if (sidebar) { sidebar.inert = !this.isLibrarySidebarOpen; sidebar.setAttribute('aria-hidden', String(!this.isLibrarySidebarOpen)); }
+        for (const id of ['library-sidebar-toggle', 'library-mobile-filter']) document.getElementById(id)?.setAttribute('aria-expanded', String(this.isLibrarySidebarOpen));
+        if (detail) detail.inert = !detail.classList.contains('open');
+        window.CatalogShell?.sync();
+    }
+}
+
+// Connection UI creates App only after the selected server is ready.
+window.mediaCatalogHandleBack = () => window.CatalogEntry?.handleBack() || window.app?.handleBackNavigation() || false;

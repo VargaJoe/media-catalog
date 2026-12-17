@@ -1,0 +1,15 @@
+
+services:
+  media-catalog:
+    build: .
+    ports:
+      - "${MEDIA_CATALOG_PORT:-8000}:8000"
+    volumes:
+      - ./library.db:/app/library.db
+      - ./media:/app/media
+    env_file:
+      - .env
+    environment:
+      - PYTHONPATH=/app/src
+      - MEDIA_CATALOG_PASSWORD=${MEDIA_CATALOG_PASSWORD:-}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}

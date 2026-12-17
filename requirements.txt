@@ -1,0 +1,13 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+sqlalchemy>=2.0.23
+alembic>=1.12.1
+pydantic>=2.9.0
+python-multipart>=0.0.9
+python-dotenv>=1.2.2
+tzdata>=2025.2
+opencv-python-headless>=4.10,<5
+Pillow>=13,<14
+git+https://github.com/bgroble14/pyz3950-bib.git@4996d7337d4a40f3562f2999baf09975656a1b63
+pymarc>=5.2.2
+ply==3.11

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Media Catalog — Four Stories</title>
+  <desc id="desc">Four interlocking media: an open book, a video play symbol, a music disc and a game controller.</desc>
+  <path fill="#FFF7EF" d="M16 24C43 23 65 28 74 48C84 29 107 23 131 24V155C124 127 111 115 90 115H40C25 115 16 107 16 93Z"/>
+  <path fill="#FF7D66" fill-rule="evenodd" d="M139 42C139 25 147 18 161 27L226 65C244 76 244 95 227 106L190 129C176 138 153 132 139 149ZM167 64C167 62 169 61 171 62L199 80C202 82 202 84 199 86L171 104C169 105 167 104 167 102Z"/>
+  <path fill="#B2BF70" fill-rule="evenodd" d="M124 177A54 54 0 1 1 16 177A54 54 0 1 1 124 177ZM83 177A13 13 0 1 1 57 177A13 13 0 1 1 83 177Z"/>
+  <path fill="#83B59A" fill-rule="evenodd" d="M143 164C149 146 166 140 190 140C220 140 233 150 237 175L239 193C242 215 231 230 214 231C195 233 186 222 177 217C168 211 161 217 155 224C144 237 126 231 126 216C126 207 136 181 143 164ZM207 169A7.5 7.5 0 1 1 192 169A7.5 7.5 0 1 1 207 169ZM191 185A7.5 7.5 0 1 1 176 185A7.5 7.5 0 1 1 191 185ZM223 185A7.5 7.5 0 1 1 208 185A7.5 7.5 0 1 1 223 185ZM207 201A7.5 7.5 0 1 1 192 201A7.5 7.5 0 1 1 207 201Z"/>
+</svg>

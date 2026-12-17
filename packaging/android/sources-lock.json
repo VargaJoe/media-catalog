@@ -1,0 +1,245 @@
+{
+  "format": 1,
+  "python": "3.12",
+  "abis": [
+    "arm64-v8a",
+    "x86_64"
+  ],
+  "artifacts": [
+    {
+      "url": "https://pypi.flet.dev/-/ver_1Xte5J/numpy-2.2.2-10-cp312-cp312-android_24_arm64_v8a.whl",
+      "sha256": "4a523fb2bffe836fd38a01e27258b537ef0df735a72424ae6ced56e8b9959fce",
+      "filename": "numpy-2.2.2-10-cp312-cp312-android_24_arm64_v8a.whl"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_1h8nti/numpy-2.2.2-10-cp312-cp312-android_24_x86_64.whl",
+      "sha256": "83a40b2578e861fdccb6b06aa586df3504657893ba5938345d6620d486e6957c",
+      "filename": "numpy-2.2.2-10-cp312-cp312-android_24_x86_64.whl"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_1eGvf7/opencv_python-4.12.0.88-1-cp312-cp312-android_24_arm64_v8a.whl",
+      "sha256": "f3d60efec197d0308e02734608df31a9143c4d1a76d6d549e22cb9283854cb40",
+      "filename": "opencv_python-4.12.0.88-1-cp312-cp312-android_24_arm64_v8a.whl"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_14flqS/opencv_python-4.12.0.88-1-cp312-cp312-android_24_x86_64.whl",
+      "sha256": "ce1dae6b85662d0a2c2dda0753ffa6f9f702b0c823c7ad9f1a0a9eacf6642d3b",
+      "filename": "opencv_python-4.12.0.88-1-cp312-cp312-android_24_x86_64.whl"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_26ZxmX/pillow-12.3.0-1-cp312-cp312-android_24_arm64_v8a.whl",
+      "sha256": "9397dc4b612484d8ae89fefe2321a259bcb03d169a33195beb74ca4782391a45",
+      "filename": "pillow-12.3.0-1-cp312-cp312-android_24_arm64_v8a.whl",
+      "role": "bootstrap"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_1xoAh9/pillow-12.3.0-1-cp312-cp312-android_24_x86_64.whl",
+      "sha256": "8193a124b83f212de62a7788e3289b66285f2be8e8eac0553151a8062719452a",
+      "filename": "pillow-12.3.0-1-cp312-cp312-android_24_x86_64.whl",
+      "role": "bootstrap"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_2chmNN/pydantic_core-2.33.2-4-cp312-cp312-android_24_arm64_v8a.whl",
+      "sha256": "59037d86329e5676fdd519ff3f44015fc59def95bc2d696e33c79edb918312ef",
+      "filename": "pydantic_core-2.33.2-4-cp312-cp312-android_24_arm64_v8a.whl"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_KES8c/pydantic_core-2.33.2-4-cp312-cp312-android_24_x86_64.whl",
+      "sha256": "b0aeeca7190a99fc9b3939db4686e0cabbb8bb5b2ee736888dcfbd65e81f0104",
+      "filename": "pydantic_core-2.33.2-4-cp312-cp312-android_24_x86_64.whl"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_1L5bdR/flet_libcpp_shared-27.3.13750724-11-py3-none-android_24_arm64_v8a.whl",
+      "sha256": "2ade437af638dfdb6a6a7ecea4dca4da391f27e09fcf753e34173f775287d3ea",
+      "filename": "flet_libcpp_shared-27.3.13750724-11-py3-none-android_24_arm64_v8a.whl"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_17L0Rn/flet_libcpp_shared-27.3.13750724-11-py3-none-android_24_x86_64.whl",
+      "sha256": "a551f0c6717717becbb5e0569c151c85b208c7e31befb8c3da48acaf40c54923",
+      "filename": "flet_libcpp_shared-27.3.13750724-11-py3-none-android_24_x86_64.whl"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_bkxvn/flet_libjpeg-3.0.90-11-py3-none-android_24_arm64_v8a.whl",
+      "sha256": "759679c63526d1fc2f0cef47b5240835f5a77b0bf08d667eaf91c5540bc2521b",
+      "filename": "flet_libjpeg-3.0.90-11-py3-none-android_24_arm64_v8a.whl"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_1dTyKD/flet_libjpeg-3.0.90-11-py3-none-android_24_x86_64.whl",
+      "sha256": "a16ce9720312f16b683008818592382122a86aaa5b61ee17413a10a9d07f76d7",
+      "filename": "flet_libjpeg-3.0.90-11-py3-none-android_24_x86_64.whl"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_13QZM4/flet_libpng-1.6.43-11-py3-none-android_24_arm64_v8a.whl",
+      "sha256": "d3ae71b0464db96fab0ea6d95630d7e226a65dd32b37095eb77df9524dfa8be9",
+      "filename": "flet_libpng-1.6.43-11-py3-none-android_24_arm64_v8a.whl"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_1XAfel/flet_libpng-1.6.43-11-py3-none-android_24_x86_64.whl",
+      "sha256": "e6a5ab2d4d0b3a7d01683f235ab38f1ac90dfeb2523d4071c62df02fefd7bc7f",
+      "filename": "flet_libpng-1.6.43-11-py3-none-android_24_x86_64.whl"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_1MwUE9/flet_libfreetype-2.13.3-11-py3-none-android_24_arm64_v8a.whl",
+      "sha256": "dcf650890b3612dd9d2f6d39c3f259f0a677579e116fb49e3f6dd4ce3d38d437",
+      "filename": "flet_libfreetype-2.13.3-11-py3-none-android_24_arm64_v8a.whl"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_14HlwX/flet_libfreetype-2.13.3-11-py3-none-android_24_x86_64.whl",
+      "sha256": "6b08a1cedf1ff2470f756fbdc5603b46dbeb2458c9e04cb7245d2130da9a6fcd",
+      "filename": "flet_libfreetype-2.13.3-11-py3-none-android_24_x86_64.whl"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_1i6drl/flet_libwebp-1.6.0-1-py3-none-android_24_arm64_v8a.whl",
+      "sha256": "2377809eff07ec55c79e88525c1bfaa7735202f1bf947143b9f1c36a50b22baf",
+      "filename": "flet_libwebp-1.6.0-1-py3-none-android_24_arm64_v8a.whl"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_1K5QLJ/flet_libwebp-1.6.0-1-py3-none-android_24_x86_64.whl",
+      "sha256": "60f8647751ed0e6a23fba16519c598ebbc659daaa441323555c7dbcad605100e",
+      "filename": "flet_libwebp-1.6.0-1-py3-none-android_24_x86_64.whl"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_25NIjn/flet_libtiff-4.7-10-py3-none-android_24_arm64_v8a.whl",
+      "sha256": "75fc53d916170a92f193c87f09eac02f65c1be23a4b11fb9dc9d5bc9086b5439",
+      "filename": "flet_libtiff-4.7-10-py3-none-android_24_arm64_v8a.whl"
+    },
+    {
+      "url": "https://pypi.flet.dev/-/ver_PeOe6/flet_libtiff-4.7-10-py3-none-android_24_x86_64.whl",
+      "sha256": "99780af75adc834405ff9eb869f8c9664988240f3f6e418c408ec39009c539aa",
+      "filename": "flet_libtiff-4.7-10-py3-none-android_24_x86_64.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/b4/4f/3f2c25c9b43970b5e9a08beb5e04776247edea684ddc0930f4f02f0bb6cb/fastapi-0.162.0-py3-none-any.whl",
+      "sha256": "3785963de305dd09912426cb81f2d230fce98ab3521cdfe97265c8d14983128c",
+      "filename": "fastapi-0.162.0-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/38/0c/b54a4fdd7f90a3af8b02ebc9ce6712c2c208b7926a2f7bad95c33ebbe943/uvicorn-0.54.0-py3-none-any.whl",
+      "sha256": "505bdb0f318731d45f1f712071fc781a8981f6847a31c902c9f5e652d4f67faf",
+      "filename": "uvicorn-0.54.0-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/c1/69/c75534e336b06b3fd3f76de73d89736510800e60c77c58d4e4ce18389018/sqlalchemy-2.1.6-py3-none-any.whl",
+      "sha256": "106878cf3795cd3d357e2e858609f9e44f20f19b2d8e48a3532bef3f90b03fbe",
+      "filename": "sqlalchemy-2.1.6-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/11/3c/8740f5b4e1bd57333e4f84265b9b6363da4f7cf70f5622dd1e2fde7a0bd5/alembic-1.20.1-py3-none-any.whl",
+      "sha256": "9970712cfb81ea26c8658d378aaa5b8f6ff9146e5bb111d70497c164016cf598",
+      "filename": "alembic-1.20.1-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/bd/1f/73c53fcbfb0b5a78f91176df41945ca466e71e9d9d836e5c522abda39ee7/pydantic-2.11.10-py3-none-any.whl",
+      "sha256": "802a655709d49bd004c31e865ef37da30b540786a46bfce02333e0e24b5fe29a",
+      "filename": "pydantic-2.11.10-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/dd/1b/6b1b4164ec734cac911460ab599bfbe46afedd42c5c9627fe4235942c314/python_multipart-0.0.33-py3-none-any.whl",
+      "sha256": "8f16c07b36add9da6b2ee87d3efcaf0a45a6de9c3d0a5dd94e9ccf7675a7bc45",
+      "filename": "python_multipart-0.0.33-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl",
+      "sha256": "42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc",
+      "filename": "python_dotenv-1.2.4-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl",
+      "sha256": "0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec",
+      "filename": "tzdata-2026.6-py2.py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/f9/41/ed8ad9925859d66fe7135f64690ecb5c766e2969e9a52c23d1123df9eaf5/pymarc-5.4.0-py3-none-any.whl",
+      "sha256": "10549ce513c191f77b081e5e505c02aca76f6b9f1164c47a326bb635b24a77eb",
+      "filename": "pymarc-5.4.0-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/a3/58/35da89ee790598a0700ea49b2a66594140f44dec458c07e8e3d4979137fc/ply-3.11-py2.py3-none-any.whl",
+      "sha256": "096f9b8350b65ebd2fd1346b12452efe5b9607f7482813ffca50c22722a807ce",
+      "filename": "ply-3.11-py2.py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl",
+      "sha256": "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86",
+      "filename": "h11-0.16.0-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/12/b8/4bd346e22b28902df4d651910f5242c28d84e4a5c2435ca5c3f797ed7e2e/anyio-4.15.1-py3-none-any.whl",
+      "sha256": "6152fdbbf9a77fdec97731721bebf7c4c44f7c29b424b0065826173efc7ed101",
+      "filename": "anyio-4.15.1-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/58/a2/bb081bab032533a855d44de1d56f8e8426114ff1ba5d1f07a438a0a654f8/idna-3.20-py3-none-any.whl",
+      "sha256": "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c",
+      "filename": "idna-3.20-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/58/50/6c0d534c5f134586a8e1ba4e330569e32f057e33372ae556463212fb4cd3/click-8.5.0-py3-none-any.whl",
+      "sha256": "255bc9599cf7748b4b1a446ccc735421bd08a2ae529a8b88597d3de5664ee360",
+      "filename": "click-8.5.0-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl",
+      "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+      "filename": "typing_extensions-4.16.0-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/67/81/4add07e5172b7ac40d8ed5ff580409a7801a4fe26d529bdd915401dabfbe/typing_inspection-0.4.4-py3-none-any.whl",
+      "sha256": "65b8397ba37ccbce054456aaccddfc91e6e3083c92824df348d96ca832f3f147",
+      "filename": "typing_inspection-0.4.4-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl",
+      "sha256": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
+      "filename": "annotated_types-0.8.0-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/3e/30/e900b21425a860e195f32e37657aa1f7c7f2b1bfb26f03ca209b90933c06/annotated_doc-0.0.5-py3-none-any.whl",
+      "sha256": "117bac03a25ede5df5440e855b32d556049ca169ead221505badf432fed4b101",
+      "filename": "annotated_doc-0.0.5-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl",
+      "sha256": "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4",
+      "filename": "starlette-1.10.0-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/6d/a0/053d6af3e8f871e0073b4a36732d9e65be77a72e5434c31b94f6af78a6bb/mako-1.4.3-py3-none-any.whl",
+      "sha256": "723296007c870bfd6b3f0c3230dba7198096e5269297ebf5e4eff9e7ffa39d4f",
+      "filename": "mako-1.4.3-py3-none-any.whl"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/a9/2d/610db864d7513158cebb8f36cc88e67e73bd6c7aa1905ef18d89e1281c81/opentelemetry_api-1.45.2-py3-none-any.whl",
+      "sha256": "2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34",
+      "filename": "opentelemetry_api-1.45.2-py3-none-any.whl"
+    },
+    {
+      "filename": "mobile-forge.tar.gz",
+      "url": "https://codeload.github.com/flet-dev/mobile-forge/tar.gz/b38989fa3954c8a491347bdce4196dedeacae399",
+      "sha256": "a62de3dc02080968ec7da7d565f3b23e7fe852e74aaf83aecbb86cee74735778",
+      "role": "native-build"
+    },
+    {
+      "filename": "pyz3950.tar.gz",
+      "url": "https://codeload.github.com/bgroble14/pyz3950-bib/tar.gz/4996d7337d4a40f3562f2999baf09975656a1b63",
+      "sha256": "15682b2fa4658f695789e4aa4faad216b59812105c6696ac42dce6372453e6a3"
+    },
+    {
+      "filename": "markupsafe.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/38/9b/e422a865e1d5d57d0e509b4e0bf1c1a70a7f6382c29a5aa428df994c8bc8/markupsafe-3.0.4.tar.gz",
+      "sha256": "2e9ad7dd851bf45fab9f75cbff4cb493fee9979e8d8c7c9c3ee119022518edd6"
+    },
+    {
+      "filename": "Pillow-13.0.0.tar.gz",
+      "url": "https://files.pythonhosted.org/packages/ce/a4/9cc30690a394a8305e8be4c9036aa16d0dfddadd09079860b582f562496d/pillow-13.0.0.tar.gz",
+      "sha256": "cdcd1ba258178f7356d74170c9a81ba4eab6a5d55748bc402a5a2a6fe6be3510",
+      "role": "native-build"
+    },
+    {
+      "filename": "python-android-mobile-forge-3.12.13.tar.gz",
+      "url": "https://github.com/flet-dev/python-build/releases/download/20260730/python-android-mobile-forge-3.12.13.tar.gz",
+      "sha256": "fa929ca66af8ac0f67171bb570abf36fc43d4b146f7881afedda9d2dd6e8bb29",
+      "role": "native-build"
+    }
+  ]
+}

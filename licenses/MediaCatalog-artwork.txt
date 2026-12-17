@@ -1,0 +1,61 @@
+Media Catalog Creative Materials License 1.1
+
+Copyright (c) 2025-2026 VargaJoe.
+SPDX-License-Identifier: LicenseRef-MediaCatalog-Artwork-1.1
+All rights reserved except as stated below.
+
+1. Scope
+
+These terms cover original Media Catalog creative materials supplied
+under this license, including the project logo, wordmarks, launcher
+icons, splash artwork, interface illustrations, skin artwork, visual
+designs and creative presets, website artwork, original promotional
+copy, screenshots, demo graphics and other original media.
+
+Only the rights holder's own contributions are covered. In particular,
+a screenshot does not grant rights to the book covers shown in it.
+
+2. Personal use
+
+You may use these materials and make copies and modifications for your
+own personal, noncommercial use, including variations on your own devices.
+Any direct or indirect commercial use requires prior written permission
+from the relevant rights holders. This includes use in business operations,
+paid services, commercial integrations, advertising and promotion.
+
+3. Redistribution
+
+Sharing or distributing the original materials or modified versions,
+separately or as part of another package, application, website or skin,
+requires prior written permission from the rights holder. This applies to both
+free and paid distribution.
+
+You may redistribute complete, unmodified official Media Catalog
+releases free of charge for noncommercial purposes, provided that all
+included materials, licenses, copyright notices and attribution notices
+are preserved intact and the terms for the other components are met.
+
+This permission does not extend to extracting or repackaging the
+materials. Before distributing a modified application, replace the
+protected materials or obtain prior written permission.
+
+4. Separate rights
+
+These terms do not restrict separately licensed code, third-party
+materials, fonts, user catalogs, imported metadata, external covers
+or independently created contributions. The code used to load, render
+or display the materials remains subject to its own license.
+
+VargaJoe retains all rights to commercially use and separately license
+materials owned by VargaJoe or for which those rights were obtained.
+These terms do not limit any rights holder's exercise of their own rights
+or rights granted separately under applicable platform terms.
+No trademark rights are granted.
+
+5. Warranty and liability
+
+To the extent permitted by applicable law, these materials
+are provided as is, without warranties of any kind.
+
+Nothing here limits rights or remedies that applicable law
+makes mandatory.

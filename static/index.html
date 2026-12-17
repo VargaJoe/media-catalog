@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+    <script defer src="/static/distribution.js"></script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Media Catalog</title>
+    <link rel="icon" href="/static/favicon.ico" sizes="any">
+    <link rel="icon" href="/static/brand-mark.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/static/favicon.png">
+    <link rel="stylesheet" href="/static/brand.css">
+    <link rel="stylesheet" href="/static/style.css?v=media-types-2">
+    <link rel="stylesheet" href="/static/connection.css?v=launcher-settings-1">
+    <link rel="stylesheet" href="/static/enrichment.css?v=source-review-4">
+    <link rel="stylesheet" href="/static/photo-intake.css?v=photo-review-1">
+    <!-- Dynamic layout stylesheet (loaded by layout-manager.js) -->
+    <link id="layout-stylesheet" rel="stylesheet" href="/layouts/dense-v1.css">
+    <link rel="stylesheet" href="/static/catalog-layout.css?v=skins-2">
+    <link rel="stylesheet" href="/static/app-shell.css?v=launcher-settings-1">
+    <link rel="stylesheet" href="/static/whole-app.css?v=launcher-settings-1">
+    <link rel="stylesheet" href="/static/personal-tracking.css?v=2">
+</head>
+<body>
+    <header id="entry-header" class="entry-header">
+        <div class="entry-header-inner">
+            <div class="entry-brand"><img class="brand-symbol" src="/static/brand-mark.svg" alt=""><span>Media Catalog</span></div>
+            <button id="entry-settings" class="shell-icon-button" type="button" aria-label="Beállítások" title="Beállítások"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 3-.6 2.3-2 .9-2.2-.6-2 3.4L4 10.7v2.6l-1.8 1.7 2 3.4 2.2-.6 2 .9L9 21h4l.6-2.3 2-.9 2.2.6 2-3.4-1.8-1.7v-2.6L19.8 9l-2-3.4-2.2.6-2-.9L13 3Z"/><circle cx="11" cy="12" r="3"/></svg></button>
+        </div>
+    </header>
+    <header id="catalog-header" class="navbar app-header" hidden>
+        <div class="app-header-inner">
+            <button id="catalog-menu-toggle" class="shell-icon-button" type="button" aria-label="Főmenü megnyitása" aria-controls="catalog-drawer" aria-expanded="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+            </button>
+            <img class="brand-symbol shell-brand" src="/static/brand-mark.svg" alt="Media Catalog">
+            <h1 id="shell-page-title" class="shell-page-title" tabindex="-1">Áttekintés</h1>
+            <span id="shell-connection-status" class="shell-connection-status" role="status" title="Kapcsolódva"><span class="shell-status-dot" aria-hidden="true"></span><span class="shell-status-text">Kapcsolódva</span></span>
+        </div>
+    </header>
+
+    <div id="catalog-drawer-overlay" class="catalog-drawer-overlay" hidden>
+        <aside id="catalog-drawer" class="catalog-drawer" role="dialog" aria-modal="true" aria-labelledby="catalog-drawer-title">
+            <div class="catalog-drawer-heading">
+                <h2 id="catalog-drawer-title">Főmenü</h2>
+                <button id="catalog-menu-pin" class="shell-icon-button" type="button" aria-label="Főmenü rögzítése" aria-pressed="false" title="Főmenü rögzítése"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 3 5 5-4 1-3 5-4-4 5-3 1-4ZM10 10l-3 3 4 4 3-3M9 15l-6 6"/></svg></button>
+                <button id="catalog-menu-close" class="shell-icon-button" type="button" aria-label="Főmenü bezárása"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+            </div>
+            <nav id="catalog-menu" aria-label="Főmenü">
+                <ul class="nav-menu">
+                    <li><a href="#home" class="nav-link" data-page="home"><span>Áttekintés</span></a></li>
+                    <li><a href="#library" class="nav-link" data-page="library"><span>Katalógus</span></a></li>
+                    <li><a href="#people" class="nav-link" data-page="people"><span>Személyek</span></a></li>
+                    <li><a href="#history" class="nav-link" data-page="history"><span>Előzmények</span></a></li>
+                    <li><a href="#progress" class="nav-link" data-page="progress"><span>Haladás</span></a></li>
+                    <li><a href="#collections" class="nav-link" data-page="collections"><span>Gyűjtemények</span></a></li>
+                    <li><a href="#import" class="nav-link" data-page="import"><span>Importálás</span></a></li>
+                    <li><a href="#settings" class="nav-link" data-page="settings"><span>Beállítások</span></a></li>
+                </ul>
+            </nav>
+            <div id="catalog-filter-slot" hidden></div>
+            <div id="catalog-menu-actions" class="catalog-menu-actions">
+                <button id="connection-logout" type="button" class="btn btn-secondary" hidden>Kijelentkezés</button>
+                <button id="catalog-close" type="button" class="btn btn-secondary" hidden>Katalógus bezárása</button>
+                <button id="catalog-exit" type="button" class="btn btn-secondary" hidden>Kilépés az alkalmazásból</button>
+            </div>
+        </aside>
+    </div>
+
+    <main id="catalog-main" class="container">
+        <section id="connection-panel" class="connection-panel" aria-labelledby="connection-title">
+            <p id="connection-message" role="status" aria-live="polite" hidden>Indítás…</p>
+            <div id="entry-home">
+                <div class="entry-intro"><h1 id="connection-title" tabindex="-1">Katalógusok</h1><p>Folytasd a gyűjteményedet, vagy kezdj egy újat.</p></div>
+                <div id="catalog-launcher" class="entry-columns" hidden>
+                    <section class="entry-recents" aria-labelledby="catalog-history-title">
+                        <h2 id="catalog-history-title">Legutóbb megnyitva</h2>
+                        <div id="catalog-history" class="catalog-history"></div>
+                        <p id="catalog-history-empty" class="entry-quiet">A megnyitott katalógusaid itt jelennek majd meg.</p>
+                    </section>
+                    <section class="entry-start-actions" aria-labelledby="entry-actions-title">
+                        <h2 id="entry-actions-title">Kezdés</h2>
+                        <button id="catalog-new" type="button" class="entry-start-action"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span><strong>Új katalógus</strong><small>Saját gyűjtemény ezen az eszközön</small></span><span class="entry-arrow" aria-hidden="true">›</span></button>
+                        <button id="catalog-open" type="button" class="entry-start-action"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5h6l2 2h10v3M3 10h19l-3 10H3Z"/></svg><span><strong>Katalógus megnyitása</strong><small>Egy már meglévő helyi gyűjtemény</small></span><span class="entry-arrow" aria-hidden="true">›</span></button>
+                        <button id="entry-remote" type="button" class="entry-start-action"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18h11a4 4 0 0 0 .5-8 6.5 6.5 0 0 0-12-2A5 5 0 0 0 7 18Z"/></svg><span><strong>Távoli katalógus</strong><small>Csatlakozás saját vagy központi szerverhez</small></span><span class="entry-arrow" aria-hidden="true">›</span></button>
+                    </section>
+                </div>
+            </div>
+            <div id="entry-flow" hidden>
+                <button id="entry-cancel" class="entry-text-button" type="button"><span aria-hidden="true">←</span> Katalógusok</button>
+                <div class="entry-flow-heading"><h2 id="entry-flow-title" tabindex="-1">Távoli katalógus</h2><p id="entry-flow-description">Add meg a katalógust futtató szerver címét.</p></div>
+                <p id="selected-server" class="selected-server" hidden></p>
+                <form id="catalog-create-form" class="entry-form" hidden>
+                    <label for="catalog-name">Katalógus neve<input id="catalog-name" name="catalog-name" type="text" placeholder="Könyvtáram" autocomplete="off" maxlength="100" required></label>
+                    <label id="catalog-parent-field" for="catalog-parent" hidden>Mentés helye<span class="entry-input-row"><input id="catalog-parent" type="text" readonly><button id="catalog-parent-change" type="button" class="btn btn-secondary">Módosítás</button></span><span class="entry-hint">A katalógus saját mappát kap a megadott helyen.</span></label>
+                    <p id="catalog-create-storage" class="entry-hint" hidden>A katalógus az alkalmazás saját tárhelyén készül.</p>
+                    <div class="connection-actions"><button id="catalog-create-submit" type="submit" class="btn btn-primary">Létrehozás</button><button id="catalog-create-cancel" type="button" class="btn btn-secondary">Mégse</button></div>
+                </form>
+                <form id="connection-form" class="entry-form">
+                <label id="server-field" hidden>Szerver címe
+                    <input id="server-url" type="url" placeholder="https://catalog.example.test" autocomplete="url" spellcheck="false">
+                </label>
+                <label hidden>Tulajdonosi jelszó
+                    <input id="owner-password" type="password" autocomplete="current-password">
+                </label>
+                <label id="remember-password-field" class="remember-password-field" hidden>
+                    <input id="remember-password" type="checkbox" checked>
+                    <span>Bejelentkezve maradok ezen az eszközön</span>
+                </label>
+                <div class="connection-actions">
+                    <button id="connection-submit" type="submit" class="btn btn-primary">Kapcsolódás</button>
+                    <button id="connection-other-login" type="button" class="btn btn-secondary" hidden>Másik belépés</button>
+                </div>
+                </form>
+                <div id="entry-retry-actions" class="connection-actions"><button id="connection-retry" type="button" class="btn btn-secondary" hidden>Újrapróbálás</button></div>
+                <p class="connection-help">A távoli katalógus megtekintéséhez és módosításához kapcsolat szükséges.</p>
+            </div>
+            <div id="connection-recovery-slot"></div>
+        </section>
+        <aside id="import-recovery-notice" class="import-recovery-notice" role="status" hidden></aside>
+        <aside id="catalog-storage-notice" class="import-recovery-notice" role="status" aria-live="polite" hidden></aside>
+        <div id="app" hidden></div>
+        <section id="settings-panel" class="settings-panel" aria-labelledby="settings-title" hidden>
+            <div class="settings-page-heading">
+                <button id="settings-back" class="entry-text-button" type="button"><span aria-hidden="true">←</span> <span id="settings-back-label">Katalógusok</span></button>
+                <h2 id="settings-title" tabindex="-1">Beállítások</h2>
+            </div>
+            <p id="settings-feedback" class="settings-help" role="status" aria-live="polite" hidden></p>
+            <div class="settings-layout">
+            <nav id="settings-categories" class="settings-categories" aria-label="Beállítások kategóriái">
+                <button id="settings-category-general" type="button" data-settings-category="general" aria-controls="settings-pane-general">Általános<span aria-hidden="true">›</span></button>
+                <button id="settings-category-appearance" type="button" data-settings-category="appearance" aria-controls="settings-pane-appearance">Megjelenés<span aria-hidden="true">›</span></button>
+                <button id="settings-category-catalog" type="button" data-settings-category="catalog" aria-controls="settings-pane-catalog">Katalógus és kapcsolat<span aria-hidden="true">›</span></button>
+                <button id="settings-category-about" type="button" data-settings-category="about" aria-controls="settings-pane-about">Névjegy<span aria-hidden="true">›</span></button>
+            </nav>
+            <div id="settings-content" class="settings-content">
+            <button id="settings-categories-back" class="entry-text-button" type="button"><span aria-hidden="true">←</span> Minden beállítás</button>
+            <section id="settings-pane-general" data-settings-pane="general" aria-labelledby="settings-general-title">
+                <h3 id="settings-general-title" tabindex="-1">Általános</h3>
+                <div class="settings-card">
+                    <label id="catalog-resume-field" hidden><input id="catalog-resume" type="checkbox"> <span>Indításkor folytatás az utolsó nyitott katalógussal</span></label>
+                    <p id="catalog-resume-help" class="settings-help" hidden>Csak ha kilépéskor nyitva maradt a katalógus.</p>
+                    <label id="catalog-default-folder-field" for="catalog-default-folder" hidden>Új katalógusok alapmappája<span class="entry-input-row"><input id="catalog-default-folder" type="text" readonly><button id="catalog-default-folder-change" type="button" class="btn btn-secondary">Módosítás</button></span></label>
+                    <p id="settings-general-empty" class="settings-help">A beállítások ezen az eszközön érvényesek.</p>
+                    <p id="catalog-folder-message" class="settings-help" role="status" aria-live="polite" hidden></p>
+                </div>
+            </section>
+            <section id="settings-pane-catalog" data-settings-pane="catalog" aria-labelledby="settings-catalog-title" hidden>
+                <h3 id="settings-catalog-title" tabindex="-1">Katalógus és kapcsolat</h3>
+                <div id="settings-catalog-empty" class="settings-card"><p>Nincs megnyitott katalógus.</p><button id="settings-home" class="entry-text-button" type="button"><span aria-hidden="true">←</span> Vissza a katalógusokhoz</button></div>
+                <div id="settings-connection-slot">
+                <section id="connection-toolbar" class="connection-toolbar settings-card" aria-labelledby="settings-connection-title" hidden>
+                    <h3 id="settings-connection-title">Kapcsolat és belépés</h3>
+                    <span id="server-label" role="status">Nincs kapcsolat</span>
+                    <p id="settings-server-address" class="selected-server"></p>
+                    <h4>Belépés ezen az eszközön</h4>
+                    <div class="settings-connection-actions">
+                        <button id="connection-settings" type="button" class="btn btn-secondary" hidden>Szerver módosítása</button>
+                        <button id="connection-remember" type="button" class="btn btn-secondary" hidden>Jelszó megjegyzése</button>
+                        <button id="connection-forget" type="button" class="btn btn-secondary" hidden>Megjegyzett jelszó törlése</button>
+                    </div>
+                    <span id="remembered-login-message" role="status" aria-live="polite" hidden></span>
+                </section>
+                </div>
+            </section>
+            <section id="settings-pane-appearance" data-settings-pane="appearance" aria-labelledby="settings-display-title" hidden>
+                <h3 id="settings-display-title" tabindex="-1">Megjelenés</h3>
+                <div class="settings-card">
+                <div class="layout-selector-wrapper">
+                    <label for="layout-selector" class="layout-selector-label">Katalógusnézet</label>
+                    <select id="layout-selector" class="layout-selector"></select>
+                </div>
+                <label for="appearance-selector">Színmód</label>
+                <select id="appearance-selector"><option value="system">Rendszer szerint</option><option value="light">Világos</option><option value="dark">Sötét</option></select>
+                <p class="settings-help">A Gyűjtemény nézet a saját, elfogadott színpalettáját használja.</p>
+                <p class="settings-help">A nézetváltás megőrzi a gyűjtemény tartalmát.</p>
+                </div>
+            </section>
+            <section id="settings-pane-about" data-settings-pane="about" aria-labelledby="settings-about-title" hidden><h3 id="settings-about-title" tabindex="-1">Névjegy</h3><div class="settings-card" aria-labelledby="settings-version-title"><h4 id="settings-version-title">Az alkalmazásról</h4><p>Kliensverzió: <strong id="client-version"></strong></p><p>Katalógusmotor: <span id="server-version">A szerver nem közli a verzióját.</span></p><p class="settings-help">A helyi katalógus ezen az eszközön, a távoli a kiválasztott szerveren marad.</p>
+                <details><summary>Licencek és szerzői jogok</summary>
+                    <p>© 2025–2026 VargaJoe. A kód és a saját grafikai anyagok felhasználására külön feltételek vonatkoznak.</p>
+                    <pre id="distribution-terms" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+                </details></div></section>
+            </div>
+            </div>
+        </section>
+        <footer id="entry-footer" class="entry-footer"><span>Media Catalog</span><div id="launcher-exit-slot"></div></footer>
+        <noscript>A Media Catalog használatához engedélyezd a JavaScriptet.</noscript>
+    </main>
+
+    <script src="/static/client-config.js"></script>
+    <script src="/static/catalog-client.js"></script>
+    <script src="/static/catalog-identity.js"></script>
+    <script src="/static/layout-manager.js?v=skins-1"></script>
+    <script src="/static/catalog-view.js?v=common-catalog-2"></script>
+    <script src="/static/app.js?v=collections-1"></script>
+    <script src="/static/enrichment.js?v=source-review-5"></script>
+    <script src="/static/photo-recognition.js?v=photo-browser-1"></script>
+    <script src="/static/photo-intake.js?v=photo-review-3"></script>
+    <script src="/static/remembered-login.js"></script>
+    <script src="/static/app-shell.js?v=collections-1"></script>
+    <script src="/static/clz-upload.js"></script>
+    <script src="/static/whole-app.js?v=0.6.0-beta.8"></script>
+    <script src="/static/personal-tracking.js?v=2"></script>
+    <script src="/static/catalog-entry.js?v=launcher-settings-1"></script>
+    <script src="/static/catalog-lifecycle.js"></script>
+    <script src="/static/android-catalog.js"></script>
+    <script src="/static/connection-ui.js?v=skins-1"></script>
+</body>
+</html>

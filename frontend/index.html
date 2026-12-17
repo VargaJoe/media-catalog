@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>media-catalog</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        .book { border: 1px solid #ccc; padding: 10px; margin: 10px 0; }
+        form { margin: 20px 0; }
+        input, textarea { display: block; margin: 5px 0; width: 300px; }
+        button { margin: 10px 0; padding: 5px 10px; }
+    </style>
+</head>
+<body>
+    <h1>media-catalog</h1>
+
+    <h2>Add New Book</h2>
+    <form id="bookForm">
+        <input type="text" id="title" placeholder="Title" required>
+        <input type="text" id="subtitle" placeholder="Subtitle">
+        <textarea id="plot" placeholder="Plot/Description"></textarea>
+        <input type="number" id="pageCount" placeholder="Page Count">
+        <input type="text" id="isbn" placeholder="ISBN">
+        <input type="number" id="publicationYear" placeholder="Publication Year">
+        <input type="text" id="publisher" placeholder="Publisher">
+        <input type="text" id="language" placeholder="Language">
+        <input type="text" id="country" placeholder="Country">
+        <input type="text" id="format" placeholder="Format">
+        <input type="number" id="myRating" placeholder="My Rating (0-10)" min="0" max="10">
+        <button type="submit">Add Book</button>
+    </form>
+
+    <h2>Books</h2>
+    <div id="books"></div>
+
+    <script>
+        const API_BASE = 'http://127.0.0.1:8000';
+
+        async function loadBooks() {
+            try {
+                const response = await fetch(`${API_BASE}/books`);
+                const books = await response.json();
+                const booksDiv = document.getElementById('books');
+                booksDiv.innerHTML = books.map(book => `
+                    <div class="book">
+                        <h3>${book.title}</h3>
+                        ${book.subtitle ? `<p><strong>Subtitle:</strong> ${book.subtitle}</p>` : ''}
+                        ${book.plot ? `<p><strong>Plot:</strong> ${book.plot}</p>` : ''}
+                        ${book.page_count ? `<p><strong>Pages:</strong> ${book.page_count}</p>` : ''}
+                        ${book.isbn ? `<p><strong>ISBN:</strong> ${book.isbn}</p>` : ''}
+                        ${book.publication_year ? `<p><strong>Year:</strong> ${book.publication_year}</p>` : ''}
+                        ${book.publisher ? `<p><strong>Publisher:</strong> ${book.publisher}</p>` : ''}
+                        ${book.language ? `<p><strong>Language:</strong> ${book.language}</p>` : ''}
+                        ${book.country ? `<p><strong>Country:</strong> ${book.country}</p>` : ''}
+                        ${book.format ? `<p><strong>Format:</strong> ${book.format}</p>` : ''}
+                        ${book.my_rating !== null ? `<p><strong>My Rating:</strong> ${book.my_rating}/10</p>` : ''}
+                        <button onclick="deleteBook(${book.id})">Delete</button>
+                    </div>
+                `).join('');
+            } catch (error) {
+                console.error('Error loading books:', error);
+            }
+        }
+
+        document.getElementById('bookForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const formData = new FormData(e.target);
+            const bookData = {
+                title: formData.get('title'),
+                subtitle: formData.get('subtitle') || null,
+                plot: formData.get('plot') || null,
+                page_count: formData.get('pageCount') ? parseInt(formData.get('pageCount')) : null,
+                isbn: formData.get('isbn') || null,
+                publication_year: formData.get('publicationYear') ? parseInt(formData.get('publicationYear')) : null,
+                publisher: formData.get('publisher') || null,
+                language: formData.get('language') || null,
+                country: formData.get('country') || null,
+                format: formData.get('format') || null,
+                my_rating: formData.get('myRating') ? parseInt(formData.get('myRating')) : null,
+                in_collection: true,
+                rare: false
+            };
+
+            try {
+                const response = await fetch(`${API_BASE}/books`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(bookData)
+                });
+                if (response.ok) {
+                    e.target.reset();
+                    loadBooks();
+                } else {
+                    console.error('Error creating book:', await response.text());
+                }
+            } catch (error) {
+                console.error('Error creating book:', error);
+            }
+        });
+
+        async function deleteBook(id) {
+            if (confirm('Are you sure you want to delete this book?')) {
+                try {
+                    const response = await fetch(`${API_BASE}/books/${id}`, { method: 'DELETE' });
+                    if (response.ok) {
+                        loadBooks();
+                    }
+                } catch (error) {
+                    console.error('Error deleting book:', error);
+                }
+            }
+        }
+
+        // Load books on page load
+        loadBooks();
+    </script>
+</body>
+</html>

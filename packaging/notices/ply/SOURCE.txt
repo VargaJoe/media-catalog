@@ -1,0 +1,1 @@
+Unmodified original license header from installed ply/yacc.py. PyZ3950 commit 4996d7337d4a40f3562f2999baf09975656a1b63; PLY3.11.

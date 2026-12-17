@@ -1,0 +1,208 @@
+apply plugin: 'com.android.application'
+apply plugin: 'com.chaquo.python'
+
+def androidPythonRoot = rootProject.file('../.build/android-python')
+def androidBuildPython = providers.gradleProperty('androidBuildPython')
+    .orElse(rootProject.file('../.venv-desktop/Scripts/python.exe').absolutePath).get()
+
+android {
+    testBuildType project.hasProperty('betaTest') ? 'beta' : 'debug'
+    namespace = "io.gitjoe.mediacatalog"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "io.gitjoe.mediacatalog"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 16
+        versionName file('../../VERSION').text.trim()
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            abiFilters 'arm64-v8a', 'x86_64'
+        }
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    buildTypes {
+        beta {
+            initWith debug
+            // Preserve the existing local beta signer; this is not store signing.
+            debuggable false
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['debug']
+        }
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+    if (project.hasProperty('betaAssetsDirectory')) {
+        sourceSets.main.assets.srcDir(file(project.property('betaAssetsDirectory')))
+    }
+    // Private/reference pixels are deliberately opt-in and enter only the test APK.
+    if (project.hasProperty('photoFixtures')) {
+        sourceSets.androidTest.assets.srcDir(file(project.property('photoFixtures')))
+    }
+}
+
+// The service uses the same domain/API modules as the server and desktop client.
+// Only the native shell bootstrap is Android-specific.
+chaquopy {
+    defaultConfig {
+        version = '3.12'
+        buildPython(androidBuildPython)
+        pip {
+            options('--no-index', '--find-links', new File(androidPythonRoot, 'wheels').absolutePath)
+            install('-r', new File(androidPythonRoot, 'requirements.txt').absolutePath)
+        }
+        // PLY generates its grammar at import and OpenCV resolves its own loader files.
+        extractPackages('PyZ3950', 'ply', 'cv2')
+    }
+    sourceSets {
+        main {
+            srcDir '../../src'
+        }
+    }
+}
+
+def prepareAndroidPython = tasks.register('prepareAndroidPythonDependencies', Exec) {
+    inputs.files(rootProject.file('../scripts/build_android_python.py'),
+                 rootProject.file('../packaging/android/sources-lock.json'))
+    inputs.dir(rootProject.file('../packaging/android/licenses'))
+    inputs.dir(new File(androidPythonRoot, 'native-dist'))
+    outputs.dir(new File(androidPythonRoot, 'wheels'))
+    outputs.files(new File(androidPythonRoot, 'requirements.txt'),
+                  new File(androidPythonRoot, 'wheelhouse-manifest.json'),
+                  new File(androidPythonRoot, 'elf-report.json'))
+    commandLine(androidBuildPython, rootProject.file('../scripts/build_android_python.py').absolutePath)
+}
+tasks.configureEach { task ->
+    if (task.name ==~ /(generate|install).*PythonRequirements/) {
+        task.dependsOn(prepareAndroidPython)
+    }
+}
+tasks.named('preBuild').configure {
+    dependsOn(prepareAndroidPython)
+    doFirst {
+        def manifest = new groovy.json.JsonSlurper().parse(new File(androidPythonRoot, 'wheelhouse-manifest.json'))
+        if (manifest.bootstrap_only) {
+            throw new GradleException('Bootstrap Python wheelhouse cannot produce an app. Prepare Pillow 13 native dependencies first.')
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    // Chaquopy's legacy jdk7/jdk8 modules must match the merged Kotlin stdlib.
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    implementation 'androidx.exifinterface:exifinterface:1.4.2'
+    // Bundled models are available on first use, without a model download.
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
+    implementation 'com.google.mlkit:barcode-scanning:17.3.0'
+    testImplementation "junit:junit:$junitVersion"
+    // Align Espresso's legacy jdk7/jdk8 artifacts with the merged stdlib.
+    androidTestImplementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    androidTestImplementation 'com.google.zxing:core:3.5.3'
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+// Local provenance/notices input only. No publishing or repository credentials.
+tasks.register('writeBetaRuntimeDependencies') {
+    def report = layout.buildDirectory.file('reports/beta-runtime-dependencies.json')
+    outputs.file(report)
+    outputs.upToDateWhen { false }
+    // Notices also inspect the shipped bootstrap subset. Fetch its verified
+    // asset inputs on a first build rather than relying on a prior app assembly.
+    dependsOn('generateBetaPythonMiscAssets')
+    doLast {
+        // A previous report must never survive a failed current resolution.
+        report.get().asFile.delete()
+        // Non-lenient artifact resolution fetches all actual module bytes, even
+        // in a cold cache. Exclude project artifacts before AGP artifact variant
+        // selection; their multiple outgoing artifact types are otherwise ambiguous.
+        def artifacts = configurations.betaRuntimeClasspath.incoming.artifactView {
+            componentFilter { id -> id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier }
+        }.artifacts.artifacts
+        if (artifacts.empty) { throw new GradleException('Beta runtime module artifact inventory is empty') }
+        def ids = artifacts.collect { it.id.componentIdentifier }.unique()
+        def pomResults = dependencies.createArtifactResolutionQuery().forComponents(ids)
+            .withArtifacts(org.gradle.maven.MavenModule, org.gradle.maven.MavenPomArtifact).execute()
+        def poms = [:]
+        pomResults.components.each { component ->
+            if (component instanceof org.gradle.api.artifacts.result.UnresolvedComponentResult) {
+                throw new GradleException("Cannot resolve original beta runtime POM: ${component.id}", component.failure)
+            }
+            component.getArtifacts(org.gradle.maven.MavenPomArtifact).each { artifact ->
+                if (artifact instanceof org.gradle.api.artifacts.result.UnresolvedArtifactResult) {
+                    throw new GradleException("Cannot fetch original beta runtime POM: ${component.id}", artifact.failure)
+                }
+                poms[component.id] = artifact.file
+            }
+        }
+        def sha256 = { File file ->
+            def hash = java.security.MessageDigest.getInstance('SHA-256')
+            file.withInputStream { stream ->
+                byte[] buffer = new byte[16384]
+                int count
+                while ((count = stream.read(buffer)) != -1) { hash.update(buffer, 0, count) }
+            }
+            hash.digest().encodeHex().toString()
+        }
+        def records = artifacts.collect { artifact ->
+            def id = artifact.id.componentIdentifier
+            def archive = artifact.file
+            def pom = poms[id]
+            if (!archive.isFile() || !(archive.name.endsWith('.aar') || archive.name.endsWith('.jar'))) {
+                throw new GradleException("Missing or unsupported beta runtime artifact: ${id} ${archive.name}")
+            }
+            if (pom == null || !pom.isFile()) { throw new GradleException("Missing original beta runtime POM: ${id}") }
+            [group: id.group, name: id.module, version: id.version, artifact: archive.name,
+             file: archive.absolutePath, sha256: sha256(archive), pomFile: pom.absolutePath, pomSha256: sha256(pom)]
+        }.sort { a, b -> (a.group + ':' + a.name) <=> (b.group + ':' + b.name) }
+        // AGP can expose the same module archive through multiple selected
+        // variants. Coalesce only byte-identical aliases, never missing files.
+        def uniqueRecords = [:]
+        records.each { record ->
+            def key = [record.group, record.name, record.version, record.artifact]
+            def existing = uniqueRecords[key]
+            if (existing != null && (existing.sha256 != record.sha256 || existing.pomSha256 != record.pomSha256)) {
+                throw new GradleException("Conflicting runtime artifact variants: ${key}")
+            }
+            uniqueRecords[key] = record
+        }
+        def moduleArtifacts = uniqueRecords.values().toList()
+        def bootstrap = layout.buildDirectory.file('python/assets/misc/beta/chaquopy/bootstrap.imy').get().asFile
+        if (!bootstrap.isFile()) { throw new GradleException('Verified beta Python bootstrap asset was not prepared') }
+        report.get().asFile.parentFile.mkdirs()
+        def inventory = [schemaVersion: 2, configuration: 'betaRuntimeClasspath',
+                         moduleArtifactCount: moduleArtifacts.size(), artifacts: moduleArtifacts,
+                         resolvedArtifactResultCount: records.size(),
+                         bootstrap: [file: bootstrap.absolutePath, sha256: sha256(bootstrap)]]
+        report.get().asFile.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(inventory))
+    }
+}
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

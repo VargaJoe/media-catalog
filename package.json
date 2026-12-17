@@ -1,0 +1,51 @@
+{
+  "name": "media-catalog-clients",
+  "version": "0.6.0-beta.8",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "scripts": {
+    "test:client": "node --test tests/test_catalog_client.cjs tests/test_render_safety.cjs tests/photo_intake.test.cjs tests/photo_recognition.test.cjs tests/remembered_login.test.cjs tests/catalog_view.test.cjs tests/android_catalog.test.cjs tests/clz_upload.test.cjs tests/cli_template_compat.test.cjs",
+    "test:launcher-settings": "node tests/launcher_settings.e2e.cjs",
+    "test:clz-upload": "node tests/clz_upload.e2e.cjs",
+    "test:browser-photo": "node tests/browser_photo.e2e.cjs",
+    "test:skins": "node tests/skins.e2e.cjs",
+    "test:whole-app": "node tests/whole_app.e2e.cjs",
+    "test:tracking": "node tests/personal_tracking.e2e.cjs",
+    "test:collections": "node tests/collections.e2e.cjs",
+    "test:windows-packaged": "node tests/windows_packaged.e2e.cjs",
+    "test:windows-lifecycle": "node tests/windows_catalog_lifecycle.e2e.cjs",
+    "test:remembered-login": "node tests/remembered_login.e2e.cjs",
+    "test:e2e": "node tests/remote_client.e2e.cjs",
+    "test:enrichment": "node tests/enrichment.e2e.cjs",
+    "build:client:windows": "node scripts/build_client_web.mjs windows",
+    "build:client:android": "node scripts/build_client_web.mjs android",
+    "android:sync": "npm run build:client:android && cap sync android",
+    "android:build:debug": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build_android_debug.ps1",
+    "windows:build": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build_windows.ps1",
+    "build:photo-ocr": "node scripts/build_photo_ocr.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.5.1",
+    "@capacitor/core": "8.5.1",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/hun": "1.0.0",
+    "tesseract.js": "7.0.0",
+    "zxing-wasm": "3.1.5"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.4.2",
+    "playwright": "1.62.1"
+  },
+  "overrides": {
+    "@capacitor/cli": {
+      "tar": "8.0.2"
+    },
+    "cross-spawn": "7.1.1",
+    "rimraf": {
+      "glob": "14.0.6"
+    },
+    "glob": {
+      "minimatch": "11.0.10"
+    }
+  }
+}

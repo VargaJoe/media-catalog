@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "versionCode": 16,
+  "previousAndroidVersionCode": 15,
+  "androidCertificateSha256": "bb7fd7a411ea7cabdfb67d7f7e88a0c9a5b174aaf7c528b83a92122bbf4a738c",
+  "windowsPython": "3.14.10",
+  "sourceRoots": ["src", "static", "scripts", "packaging", "docs/licenses", "android/app/src/main", "android/gradle"],
+  "sourceFiles": ["desktop.py", "desktop_runtime.py", "desktop_catalog.py", "desktop_credentials.py", "VERSION", "LICENSE", "NOTICE.md", "licenses/MediaCatalog-artwork.txt", "docs/beta-packaging.md", "docs/distribution.md", "package.json", "package-lock.json", "android/build.gradle", "android/app/build.gradle", "android/variables.gradle", "requirements.txt"],
+  "lockFiles": ["package-lock.json", "packaging/requirements-windows-lock.txt", "packaging/windows-toolchain.json", "packaging/android/sources-lock.json", "packaging/android/runtime-lock.json", "android/gradle/wrapper/gradle-wrapper.properties", "android/gradle/verification-metadata.xml", "android/app/gradle.lockfile"],
+  "forbiddenComponents": [".env", "media", "exports", "profiles", "local-runtime", "pyodide", "library.db", "0library.db", "node_modules", ".git"],
+  "windowsTopLevel": ["MediaCatalog.exe", "_internal", "LICENSE", "NOTICE.md", "licenses", "THIRD_PARTY_NOTICES", "build-manifest.json"],
+  "androidTopLevel": ["AndroidManifest.xml", "DebugProbesKt.bin", "META-INF", "assets", "kotlin", "lib", "org", "res", "resources.arsc", "barcode-scanning-common.properties", "barcode-scanning.properties", "common.properties", "firebase-annotations.properties", "firebase-components.properties", "firebase-encoders-json.properties", "firebase-encoders.properties", "image.properties", "play-services-base.properties", "play-services-basement.properties", "play-services-mlkit-barcode-scanning.properties", "play-services-mlkit-text-recognition-common.properties", "play-services-mlkit-text-recognition.properties", "play-services-tasks.properties", "text-recognition-bundled-common.properties", "text-recognition.properties", "transport-api.properties", "transport-backend-cct.properties", "transport-runtime.properties", "vision-common.properties", "vision-interfaces.properties"]
+}

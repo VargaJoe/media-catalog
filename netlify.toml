@@ -1,0 +1,23 @@
+[build]
+  base = "website"
+  command = "node build.mjs --production"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# Review builds disable download buttons for missing links.
+# Production requires a public origin and both validated links for active releases.
+[context.deploy-preview]
+  command = "node build.mjs"
+
+[context.branch-deploy]
+  command = "node build.mjs"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"

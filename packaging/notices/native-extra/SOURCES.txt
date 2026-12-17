@@ -1,0 +1,3 @@
+libjpeg-README.ijg
+https://raw.githubusercontent.com/libjpeg-turbo/libjpeg-turbo/3.0.90/README.ijg
+SHA256 75815e3bf6484201a3c3d17a1bbf10f2e8e3237f84df10a2357ea896db2a81d6

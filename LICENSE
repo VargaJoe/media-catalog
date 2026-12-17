@@ -1,0 +1,105 @@
+Media Catalog Code License 1.1
+
+Copyright (c) 2025-2026 VargaJoe
+SPDX-License-Identifier: LicenseRef-MediaCatalog-1.1
+
+1. Scope
+
+This license covers the original source code of Media Catalog, including
+the catalog engine, server, web client, native applications, integrations,
+rendering and layout logic, website and project tools supplied under
+this license.
+
+"Code" includes that code in source or compiled form, in whole or in part,
+and any modifications or adaptations of it.
+
+This license does not grant rights to separately licensed material,
+including artwork, logos, icons, skin designs, promotional material,
+fonts, media, catalog content, dependencies and third-party code.
+Their own terms apply. See NOTICE.md where supplied. No trademark
+rights are granted.
+
+2. Noncommercial permission
+
+Subject to these terms, each rights holder grants you a worldwide,
+non-exclusive, royalty-free license for the duration of copyright to
+use, run, study, copy, modify and distribute the Code solely for
+noncommercial purposes. You may keep undistributed modifications private.
+Personal cataloging, private self-hosting and unpaid community development
+are examples of permitted uses when they serve no commercial purpose.
+
+3. Commercial use requires separate permission
+
+You must obtain prior written permission from the relevant rights holders
+for any direct or indirect commercial use of the Code or an application
+built from it. Commercial use means use intended to generate revenue,
+obtain compensation or secure a business advantage for you or anyone else.
+This includes internal use in business operations, use on behalf of a
+commercial client, and integration into a commercial product or service.
+It applies even if the Code is never distributed and even if users pay
+nothing for the application itself.
+
+Under this license you may distribute the Code only free of charge.
+You must not sell it, license it for a fee or request or require payment
+for obtaining, using, accessing or receiving the Code or an application
+built from it. This applies equally to original and modified versions,
+source and binaries.
+You may not circumvent this rule through a paid download, subscription,
+unlock, mandatory donation or paid bundle that includes the Code.
+
+You must not monetize the Code or an application built from it
+through embedded advertising, sponsored placements, commercial
+tracking, the sale of user data or other revenue-generating
+features integrated into the application.
+
+You may not offer or provide paid hosting, managed instances, API access,
+installation, configuration, integration, customization, development,
+maintenance, support, training or consulting for the Code or an application
+built from it. This includes compensation in kind and charges collected
+separately, through an intermediary or as part of another transaction.
+These restrictions apply to services specifically involving the Code.
+They do not restrict general-purpose infrastructure merely because a
+permitted user independently chooses to run the Code on it.
+
+4. Distribution and source sharing
+
+When you give others a copy of the Code, including a compiled application
+or code delivered to a browser, you must meet all of the following terms.
+
+- Include this license and preserve the applicable copyright and attribution
+  notices. Identify any changes you made.
+- Provide every recipient with the complete corresponding source of the
+  Code you distribute, including all your modifications, free of charge
+  under this same license. Include it with the copy or provide a clear
+  link to a working, free download of that exact source when you distribute
+  the copy. Keep the link available for as long as you distribute the copy.
+- Provide source in the form preferred for editing, including the build
+  scripts, dependency information and instructions needed to build your
+  version. You need not disclose passwords, signing keys, personal data
+  or independently developed and separately distributed tools.
+- Do not impose additional conditions that prevent recipients from
+  exercising the rights granted by this license.
+
+Distributing unmodified source with this license satisfies the source
+delivery requirement for that source. Providing the original source alone
+does not satisfy it for a modified version.
+
+5. Rights retained
+
+VargaJoe retains the right to use, modify, distribute, sell, host and
+license the project commercially or under other terms to the extent
+VargaJoe owns or separately controls those rights. This public license
+does not limit any rights holder's exercise of their own rights. It
+does not transfer ownership of contributions or grant rights in third-party
+materials. A separate written agreement governs the uses it authorizes.
+
+Nothing here limits activities that applicable law permits without
+authorization or rights granted separately under applicable platform
+terms. All rights not expressly granted are reserved.
+
+6. Warranty and liability
+
+To the extent permitted by applicable law, the Code is provided as is,
+without warranties of any kind. The rights holders and contributors accept
+no liability for damages arising from the use or distribution of the Code.
+Nothing here limits rights or remedies that applicable law makes mandatory.

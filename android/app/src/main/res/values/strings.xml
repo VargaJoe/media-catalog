@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Media Catalog</string>
+    <string name="title_activity_main">Media Catalog</string>
+    <string name="package_name">io.gitjoe.mediacatalog</string>
+    <string name="custom_url_scheme">io.gitjoe.mediacatalog</string>
+</resources>

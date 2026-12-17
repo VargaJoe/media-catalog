@@ -1,0 +1,5 @@
+.logo { display: inline-flex; align-items: center; gap: .65rem; white-space: nowrap; color: #152c46; letter-spacing: -.035em; }
+.brand-symbol { display: block; width: 34px; height: 34px; flex: 0 0 34px; }
+.connection-panel .brand-symbol { width: 58px; height: 58px; margin: 0 0 1rem; }
+body[data-layout="timeline-v1"] .navbar .brand-symbol { content: url('/static/brand-mark-dark.svg'); }
+@media (max-width: 480px) { .logo { font-size: 1.1rem; gap: .45rem; } .logo .brand-symbol { width: 30px; height: 30px; flex-basis: 30px; } }
