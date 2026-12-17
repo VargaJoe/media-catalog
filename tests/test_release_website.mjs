@@ -40,6 +40,36 @@ test('native checksums use the canonical package order and LF endings', () => {
     `${'c'.repeat(64)}  MediaCatalog-${version}-windows-x64.zip\n${'d'.repeat(64)}  MediaCatalog-${version}-android-beta.apk\n`);
 });
 
+test('GitHub releases use the exact tag and package names regardless of MEGA settings', async () => {
+  const manifest = { ...active, downloadProvider: 'github' };
+  const base = 'https://github.com/VargaJoe/media-catalog/releases';
+  const urls = active.assets.map(asset => `${base}/download/v${version}/${asset.filename}`);
+  assert.throws(() => validateManifest({ ...active, downloadProvider: 'other' }), /provider/);
+  const override = structuredClone(manifest);
+  override.assets[0].publicUrl = windowsUrl;
+  assert.throws(() => validateManifest(override), /generated URLs only/);
+  await withFixture(async outputPath => {
+    const result = await buildFixture(manifest, { outputPath, environment: finalEnvironment, production: true });
+    assert.equal(result.downloads, 2);
+    const read = name => readFile(path.join(outputPath, name), 'utf8');
+    const release = JSON.parse(await read('release.json'));
+    assert.deepEqual(release.assets.map(asset => asset.url), urls);
+    assert.equal(await read('SHA256SUMS.txt'), checksumContents(active.assets));
+    for (const file of ['index.html', 'en/index.html', 'hu/index.html']) {
+      const html = await read(file);
+      for (const url of urls) assert.ok(html.includes(`href="${url}"`));
+      assert.ok(html.includes(`href="${base}/tag/v${version}"`));
+      assert.ok(html.includes(file.startsWith('hu/') ? 'Közvetlen letöltés a GitHubról' : 'Direct download from GitHub Releases'));
+      assert.doesNotMatch(html, /mega/i);
+    }
+    for (const file of ['privacy/index.html', 'hu/privacy/index.html']) {
+      const html = await read(file);
+      assert.match(html, /href="https:\/\/docs\.github\.com\/en\/site-policy\/privacy-policies\/github-general-privacy-statement"/);
+      assert.doesNotMatch(html, /mega/i);
+    }
+  });
+});
+
 test('only complete HTTPS public Mega file links pass, with the full decryption fragment preserved', () => {
   assert.equal(safeMegaUrl(windowsUrl), windowsUrl);
   assert.equal(safeMegaUrl(androidUrl), androidUrl);

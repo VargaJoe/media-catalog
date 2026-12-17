@@ -123,6 +123,10 @@ test('consent gates collection, preserves event metadata and preferences, and re
   visitor.accept.listeners.click();
   visitor.click(download);
   visitor.click(new Element(environment.MEDIA_CATALOG_DOWNLOAD_ANDROID_URL, { download: 'android', version }), 'auxclick', 1);
+  const github = `https://github.com/VargaJoe/media-catalog/releases/download/v${version}/`;
+  for (const asset of active.assets) {
+    visitor.click(new Element(github + asset.filename, { download: asset.id, version }));
+  }
   visitor.click(new Element(`${en}/SHA256SUMS.txt`, { download: 'checksum' }));
   visitor.click(new Element('https://hub.docker.com/r/example/private?token=DOCKER#SECRET'));
   visitor.click(new Element(`${en}/#download`));
@@ -138,12 +142,13 @@ test('consent gates collection, preserves event metadata and preferences, and re
   const events = commands.filter(([command]) => command === 'event');
   assert.deepEqual(events.map(([, name, fields]) => [name, fields.link_host, fields.platform]), [
     ['page_view', undefined, undefined], ['download_click', 'mega.nz', 'windows-x64'],
-    ['download_click', 'www.mega.nz', 'android'], ['download_click', 'media-catalog.vargajoe.eu', undefined],
+    ['download_click', 'www.mega.nz', 'android'], ['download_click', 'github.com', 'windows-x64'],
+    ['download_click', 'github.com', 'android'], ['download_click', 'media-catalog.vargajoe.eu', undefined],
     ['outbound_click', 'hub.docker.com', undefined],
   ]);
   assert.deepEqual(events[0][2], { send_to: id, app_name: 'media-catalog', lang: 'en', page_location: en + '/',
     page_title: 'Home', page_referrer: 'https://referrer.test/' });
-  assert.doesNotMatch(JSON.stringify(commands), /QUERY|SECRET|REF|TESTwin1|TESTapk2|token=|SHA256SUMS/);
+  assert.doesNotMatch(JSON.stringify(commands), /QUERY|SECRET|REF|TESTwin1|TESTapk2|token=|SHA256SUMS|releases\/download|\.apk|\.zip/);
   assert.equal(visitor.peerLink.href, `${hu}/?source=shared&_gl=decorated#download`);
   visitor.preferences.listeners.click({ preventDefault() {} });
   visitor.decline.listeners.click();

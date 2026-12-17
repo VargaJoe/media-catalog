@@ -148,7 +148,7 @@
 
     const fields = { send_to: measurementId, ...labels, link_host: destination.hostname };
     const download = link.dataset.download;
-    if (['windows', 'android'].includes(download) && ['mega.nz', 'www.mega.nz'].includes(destination.hostname)) {
+    if (['windows', 'android'].includes(download) && ['github.com', 'mega.nz', 'www.mega.nz'].includes(destination.hostname)) {
       const version = link.dataset.version ?? '';
       if (/^\d+\.\d+\.\d+-beta\.\d+$/.test(version) && version.length <= 80) {
         gtag('event', 'download_click', { ...fields, platform: download === 'windows' ? 'windows-x64' : 'android', version });

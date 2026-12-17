@@ -10,6 +10,7 @@ const directory = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.dirname(directory);
 const generator = 'media-catalog-static-site/v1';
 const betaVersion = /^\d+\.\d+\.\d+-beta\.\d+$/;
+const releases = 'https://github.com/VargaJoe/media-catalog/releases';
 export const downloadEnvironment = Object.freeze({
   windows: 'MEDIA_CATALOG_DOWNLOAD_WINDOWS_URL',
   android: 'MEDIA_CATALOG_DOWNLOAD_ANDROID_URL',
@@ -21,7 +22,7 @@ export const publicAssetNames = Object.freeze([
 
 function check(condition, message) { if (!condition) throw new Error(message); }
 
-// Only public MEGA file links are accepted. Their decryption fragments are public
+// MEGA file links include decryption fragments. These fragments are public
 // download data and must survive verbatim; account, folder and management URLs fail.
 export function safeMegaUrl(value, field = 'download') {
   if (value === undefined || value === null || value === '') return null;
@@ -49,10 +50,17 @@ function validatePackages(input, environment, final) {
     check(asset.filename === `MediaCatalog-${input.version}-${suffix}`, `Invalid filename for ${asset.id}.`);
     check(Number.isSafeInteger(asset.bytes) && asset.bytes > 0, `Invalid byte count for ${asset.id}.`);
     check(typeof asset.sha256 === 'string' && /^[a-f\d]{64}$/.test(asset.sha256), `Invalid SHA-256 for ${asset.id}.`);
-    const manifestUrl = safeMegaUrl(asset.publicUrl, asset.id);
-    const environmentUrl = safeMegaUrl(environment[downloadEnvironment[asset.id]], asset.id);
-    const url = environmentUrl ?? manifestUrl;
-    if (final) check(url, `Final build requires ${downloadEnvironment[asset.id]} or a manifest publicUrl for ${asset.id}.`);
+    let url;
+    if (input.downloadProvider === 'github') {
+      // Build both paths from the verified release metadata. Hosting variables
+      // are specific to MEGA and must never override a GitHub release.
+      check(!Object.hasOwn(asset, 'publicUrl'), 'GitHub downloads use generated URLs only.');
+      url = `${releases}/download/v${input.version}/${asset.filename}`;
+    } else {
+      const manifestUrl = safeMegaUrl(asset.publicUrl, asset.id);
+      url = safeMegaUrl(environment[downloadEnvironment[asset.id]], asset.id) ?? manifestUrl;
+      if (final) check(url, `Final build requires ${downloadEnvironment[asset.id]} or a manifest publicUrl for ${asset.id}.`);
+    }
     // Explicit public-field projection: never serialize raw manifest or env data.
     return { id: asset.id, filename: asset.filename, bytes: asset.bytes, sha256: asset.sha256, url, ready: Boolean(url) };
   });
@@ -62,8 +70,9 @@ export function validateManifest(input, environment = {}, final = false) {
   check(input && typeof input === 'object' && !Array.isArray(input), 'Manifest must be a JSON object.');
   check(input.schemaVersion === 1, 'Unsupported release manifest schema.');
   check(typeof input.version === 'string' && betaVersion.test(input.version), 'Invalid beta version.');
-  const { downloadsActive } = input;
+  const { downloadsActive, downloadProvider = 'mega' } = input;
   check(typeof downloadsActive === 'boolean', 'Manifest must specify downloadsActive as a boolean.');
+  check(['github', 'mega'].includes(downloadProvider), 'Unsupported download provider.');
   if (!downloadsActive) {
     check(Object.keys(input).every(key => ['schemaVersion', 'version', 'downloadsActive'].includes(key)),
       'A pending manifest cannot contain package metadata.');
@@ -73,7 +82,8 @@ export function validateManifest(input, environment = {}, final = false) {
   const hungarianOrigin = validateSiteOrigin(environment.MEDIA_CATALOG_SITE_ORIGIN_HU, false, 'MEDIA_CATALOG_SITE_ORIGIN_HU');
   check(!hungarianOrigin || origin, 'MEDIA_CATALOG_SITE_ORIGIN_HU requires MEDIA_CATALOG_SITE_ORIGIN.');
   check(!hungarianOrigin || hungarianOrigin !== origin, 'MEDIA_CATALOG_SITE_ORIGIN_HU must differ from MEDIA_CATALOG_SITE_ORIGIN.');
-  return { version: input.version, sourceCommit: input.sourceCommit, nativeBuildCommit: input.nativeBuildCommit,
+  const releaseUrl = downloadProvider === 'github' ? `${releases}/tag/v${input.version}` : null;
+  return { version: input.version, sourceCommit: input.sourceCommit, nativeBuildCommit: input.nativeBuildCommit, releaseUrl,
     downloadsActive, assets, origin, hungarianOrigin, final };
 }
 

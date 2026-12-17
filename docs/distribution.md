@@ -43,3 +43,27 @@ commit and input hashes to identify the correct source, then verify that
 recipients can actually retrieve it. Replace protected artwork before
 distributing a modified application unless authorized. Keep credentials,
 signing keys and personal data out of source deliveries.
+
+## GitHub release files
+
+Use the native build commit for the release tag. The website can be built
+from a later revision containing the download metadata. Upload the Windows
+ZIP and Android APK under the exact filenames in the website manifest.
+Alongside them provide the following files with the same version prefix
+as the packages (`MediaCatalog-<VERSION>-`).
+
+- `source.zip` contains the complete tagged project tree. Compare its
+  files with `sourceFilesSha256` in both native build manifests.
+- `notices.zip` contains the native inventories and notices, plus the
+  server image configuration digests and component records by architecture.
+- `component-sources.zip` contains upstream source archives, their origins
+  and digests, including the shared FFmpeg and GCC runtime sources.
+- `debian-sources.zip` contains the source control files, original archives
+  and distribution changes matching the installed Debian packages.
+
+Include `DISTRIBUTION.md` with build, attribution and library replacement
+instructions, and `SHA256SUMS.txt` covering the other release assets.
+Use the server image description to link directly to the matching release.
+For a rebuilt image compare actual packages and library versions on both
+architectures and refresh the source archives if the inputs differ.
+Verify anonymous access to the release assets before publishing the site.
