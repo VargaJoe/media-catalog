@@ -55,7 +55,7 @@ function websiteTerms(language, base) {
 function downloadControls(asset, t, release) {
   const p = t.platforms[asset.id];
   const control = asset.ready
-    ? `<a class="button button-dark download-link" href="${escapeHtml(asset.url)}" rel="noreferrer" data-download="${asset.id}" data-version="${escapeHtml(release.version)}">${p.button} ${arrow}</a><p class="download-status">${t.opensMega}</p>`
+    ? `<a class="button button-dark download-link" href="${escapeHtml(asset.url)}" rel="noreferrer" data-download="${asset.id}" data-version="${escapeHtml(release.version)}">${p.button} ${arrow}</a><p class="download-status">${release.releaseUrl ? t.githubDownload : t.opensMega}</p>`
     : `<button class="button button-dark download-link" type="button" disabled>${t.pendingButton} <span aria-hidden="true">↓</span></button><p class="download-status pending">${t.publicPending}</p>`;
   return `<p class="platform-description">${p.description}</p>
     <p class="platform-warning">${p.warning}</p>
@@ -75,8 +75,10 @@ function downloadCard(asset, language, t, release) {
 
 function downloadFiles(release, language, t, base) {
   if (!release.downloadsActive) return '';
+  const releaseLink = release.releaseUrl
+    ? `<br><a href="${escapeHtml(release.releaseUrl)}" rel="noreferrer">${t.releaseFiles} ${arrow}</a>` : '';
   return `<div class="download-grid">${['windows', 'android'].map(id => downloadCard(release.assets.find(a => a.id === id), language, t, release)).join('')}</div>
-    <div class="checksum-footer"><a class="text-link" href="${base}SHA256SUMS.txt" download data-download="checksum">${t.checksumDownload} <span aria-hidden="true">↓</span></a><p>${t.checksumHelp}</p></div>`;
+    <div class="checksum-footer"><a class="text-link" href="${base}SHA256SUMS.txt" download data-download="checksum">${t.checksumDownload} <span aria-hidden="true">↓</span></a><p>${t.checksumHelp}${releaseLink}</p></div>`;
 }
 
 function metadata(release, language, base, socialImage) {
@@ -173,6 +175,10 @@ export function renderPage(release, language, { root = false, socialImage = 'soc
 
 export function renderPrivacyPage(release, language, analytics) {
   const t = privacyContent[language];
+  const hostNotice = release.releaseUrl ? t.githubHost : t.downloadHost;
+  const hostPrivacy = release.releaseUrl
+    ? '<a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a>'
+    : '<a href="https://mega.io/privacy">MEGA</a>';
   const base = release.hungarianOrigin ? '/' : language === 'en' ? '../' : '../../';
   const home = release.hungarianOrigin || language === 'en' ? base : `${base}hu/`;
   const routes = release.hungarianOrigin
@@ -209,8 +215,8 @@ export function renderPrivacyPage(release, language, analytics) {
     </section>
     <section aria-labelledby="hosting">
       <h2 id="hosting">${t.hostingTitle}</h2>
-      <p>${t.hosting}${release.downloadsActive ? ` ${t.downloadHost}` : ''}</p>
-      <p><a href="https://policies.google.com/privacy">Google</a> · <a href="https://www.netlify.com/privacy/">Netlify</a>${release.downloadsActive ? ' · <a href="https://mega.io/privacy">MEGA</a>' : ''}</p>
+      <p>${t.hosting}${release.downloadsActive ? ` ${hostNotice}` : ''}</p>
+      <p><a href="https://policies.google.com/privacy">Google</a> · <a href="https://www.netlify.com/privacy/">Netlify</a>${release.downloadsActive ? ` · ${hostPrivacy}` : ''}</p>
     </section>
   </main>
   <footer class="site-footer"><div class="wrap footer-bottom"><a href="${home}">${t.back}</a><div class="footer-links">${consent.link}${languages}</div></div>${websiteTerms(language, base)}</footer>

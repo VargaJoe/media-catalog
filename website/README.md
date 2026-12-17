@@ -45,10 +45,19 @@ and a boolean `downloadsActive`. A missing or malformed manifest fails the build
 * To offer downloads, set `downloadsActive` to `true` and include full lowercase
   source and native build commit IDs in `sourceCommit` and `nativeBuildCommit`.
   The `assets` array must have exactly two entries with IDs `windows` and `android`.
-  Use `id`, `filename`, `bytes`, `sha256` and optionally `publicUrl` for each.
+  Use `id`, `filename`, `bytes` and `sha256` for each.
   Use the actual size and lowercase SHA-256 of each verified file.
   Filenames are `MediaCatalog-<VERSION>-windows-x64.zip` and
   `MediaCatalog-<VERSION>-android-beta.apk`.
+
+For GitHub Releases, copy the verified package metadata from
+`artifacts/<VERSION>/website-manifest.json` into the versioned website manifest
+and add `"downloadProvider": "github"` at the top level. Publish those files on
+`VargaJoe/media-catalog` under the exact tag `v<VERSION>` at the native build
+commit. Include the matching source and distribution materials in the release.
+The builder creates the release page and direct download links from the tag and
+filenames. It ignores MEGA environment settings and rejects asset URL overrides.
+Verify both public downloads and their hashes before publishing the site.
 
 ## Hosting configuration
 
@@ -59,8 +68,9 @@ and a boolean `downloadsActive`. A missing or malformed manifest fails the build
 | `MEDIA_CATALOG_SITE_ORIGIN` | Agreed public HTTPS website origin, without a path |
 | `MEDIA_CATALOG_SITE_ORIGIN_HU` | Hungarian HTTPS origin for domain-based language roots |
 
-For active releases (`downloadsActive: true`), environment download URLs take
-precedence over manifest URLs. Both are validated when supplied.
+For MEGA releases (`"downloadProvider": "mega"` or omitted), environment
+download URLs take precedence over each asset's optional `publicUrl`.
+Both are validated when supplied.
 Only HTTPS `mega.nz` / `www.mega.nz` public file links are accepted:
 modern `/file/<8-character-id>#<43-character-key>` or legacy
 `/#!<8-character-id>!<43-character-key>`. The complete public decryption fragment

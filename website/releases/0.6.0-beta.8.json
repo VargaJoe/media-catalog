@@ -1,5 +1,22 @@
 {
   "schemaVersion": 1,
   "version": "0.6.0-beta.8",
-  "downloadsActive": false
+  "downloadsActive": true,
+  "downloadProvider": "github",
+  "sourceCommit": "61f349228e31f9a0f86a072d01cfe7c435bd7bff",
+  "nativeBuildCommit": "61f349228e31f9a0f86a072d01cfe7c435bd7bff",
+  "assets": [
+    {
+      "id": "windows",
+      "filename": "MediaCatalog-0.6.0-beta.8-windows-x64.zip",
+      "bytes": 90539047,
+      "sha256": "d076097ea6753db0c15b09c547f82aeeddaa4f96188a070415064393f9626791"
+    },
+    {
+      "id": "android",
+      "filename": "MediaCatalog-0.6.0-beta.8-android-beta.apk",
+      "bytes": 154310982,
+      "sha256": "2393ea5b2fba8b85236ad13751e3f573db55ed093db6a9e69eb4684de1e3d451"
+    }
+  ]
 }
