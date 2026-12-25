@@ -12,6 +12,7 @@ if env_file:
     load_dotenv(env_file, override=False, interpolate=False)
 
 from api.auth import OwnerAuth, install_owner_auth
+from api.agent_auth import AgentAuth, agent_identity, require_agent_media_type
 from api.book_photo import create_photo_router
 from api.clz_uploads import CLZCoverUploads, receive_cover_batch, upload_owner
 
@@ -109,7 +110,8 @@ from api.version import APP_VERSION
 
 app = FastAPI(title="media-catalog", version=APP_VERSION, lifespan=catalog_lifespan)
 
-install_owner_auth(app, OwnerAuth.from_environment())
+install_owner_auth(app, OwnerAuth.from_environment(), agent_auth=AgentAuth.from_environment(
+    public_directories=(STATIC_DIR, MEDIA_DIR)))
 app.state.clz_staged_covers = True
 app.state.clz_cover_uploads = CLZCoverUploads()
 
@@ -376,23 +378,44 @@ def get_item(item_id: int, repo: ItemRepository = Depends(get_item_repository)):
     return item
 
 @app.post("/api/items", response_model=MediaItem)
-def create_item(item: MediaItemCreate, repo: ItemRepository = Depends(get_item_repository)):
+def create_item(item: MediaItemCreate, repo: ItemRepository = Depends(get_item_repository), request: Request = None):
     """Create a new item."""
+    require_agent_media_type(request, item.media_type)
     return repo.create(item)
 
 @app.put("/api/items/{item_id}", response_model=MediaItem)
-def update_item(item_id: int, item: MediaItemUpdate, repo: ItemRepository = Depends(get_item_repository)):
+def update_item(item_id: int, item: MediaItemUpdate, repo: ItemRepository = Depends(get_item_repository), request: Request = None):
     """Update an existing item."""
-    updated_item = repo.update(item_id, item)
+    credential = agent_identity(request)
+    if credential is not None:
+        existing = repo.get_by_id(item_id)
+        if not existing:
+            raise HTTPException(status_code=404, detail="Item not found")
+        proposed_type = item.media_type if "media_type" in item.model_fields_set else existing.media_type
+        require_agent_media_type(request, proposed_type, existing_type=existing.media_type)
+    try:
+        updated_item = (repo.update(item_id, item, allowed_media_types=credential.media_types)
+                        if credential is not None else repo.update(item_id, item))
+    except PermissionError as error:
+        raise HTTPException(403, str(error)) from error
     if not updated_item:
         raise HTTPException(status_code=404, detail="Item not found")
     return updated_item
 
 @app.delete("/api/items/{item_id}")
-def delete_item(item_id: int, repo: ItemRepository = Depends(get_item_repository)):
+def delete_item(item_id: int, repo: ItemRepository = Depends(get_item_repository), request: Request = None):
     """Delete an item."""
+    credential = agent_identity(request)
+    if credential is not None:
+        existing = repo.get_by_id(item_id)
+        if not existing:
+            raise HTTPException(status_code=404, detail="Item not found")
+        require_agent_media_type(request, existing.media_type, existing_type=existing.media_type)
     try:
-        deleted = repo.delete(item_id)
+        deleted = (repo.delete(item_id, allowed_media_types=credential.media_types)
+                   if credential is not None else repo.delete(item_id))
+    except PermissionError as error:
+        raise HTTPException(403, str(error)) from error
     except ImportVolumeGroupConflict as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     if not deleted:
@@ -793,6 +816,7 @@ def set_item_metadata(
     item_id: int,
     metadata: dict,
     repo: ItemRepository = Depends(get_item_repository),
+    request: Request = None,
 ):
     """Set (upsert) type-specific metadata for an item."""
     item = repo.get_by_id(item_id)
@@ -809,8 +833,16 @@ def set_item_metadata(
         raise HTTPException(status_code=422, detail=str(error)) from error
 
     normalized_metadata = validated.model_dump(exclude_unset=True)
+    require_agent_media_type(request, item.media_type, existing_type=item.media_type)
     if hasattr(repo, 'set_item_metadata'):
-        repo.set_item_metadata(item_id, normalized_metadata)
+        credential = agent_identity(request)
+        try:
+            if credential is not None:
+                repo.set_item_metadata(item_id, normalized_metadata, allowed_media_types=credential.media_types)
+            else:
+                repo.set_item_metadata(item_id, normalized_metadata)
+        except PermissionError as error:
+            raise HTTPException(403, str(error)) from error
     return {"message": "Metadata updated"}
 
 from api.enrichment import install_enrichment_routes

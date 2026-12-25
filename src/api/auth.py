@@ -1,4 +1,4 @@
-"""Single-owner authentication. Sessions intentionally live only in this process."""
+"""Owner sessions and scoped clients. Owner sessions live only in this process."""
 import base64
 import hashlib
 import hmac
@@ -17,6 +17,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette._utils import get_route_path
+
+from api.agent_auth import AgentAuth, agent_identity
 
 COOKIE_NAME = "media_catalog_session"
 NATIVE_ORIGIN_RE = r"(?:http://127\.0\.0\.1:[0-9]{1,5}|https://localhost)"
@@ -162,8 +164,10 @@ class LoginRequest(BaseModel):
     client: Literal["native", "web"]
 
 
-def install_owner_auth(app: FastAPI, auth: OwnerAuth):
+def install_owner_auth(app: FastAPI, auth: OwnerAuth, *, agent_auth: AgentAuth | None = None):
     app.state.owner_auth = auth
+    agents = agent_auth if agent_auth is not None else AgentAuth.from_environment()
+    app.state.agent_auth = agents
 
     @app.middleware("http")
     async def protect_catalog(request: Request, call_next):
@@ -172,12 +176,19 @@ def install_owner_auth(app: FastAPI, auth: OwnerAuth):
         path = get_route_path(request.scope)
         protected = path == "/api" or path.startswith("/api/") or path == "/media" or path.startswith("/media/")
         public = path in {"/api/server-info", "/api/auth/login"}
-        if protected and auth.enabled and not public and request.method != "OPTIONS":
-            if not auth.authenticated(request):
+        if protected and request.method != "OPTIONS":
+            owner = auth.enabled and auth.authenticated(request)
+            credential = agents.authenticate(request) if auth.enabled and not owner else None
+            if credential is not None:
+                if not agents.permits(credential, request.method, path):
+                    return JSONResponse({"detail": "Request is outside the client permissions"}, status_code=403,
+                                        headers={"Cache-Control": "no-store"})
+                request.state.agent_credential = credential
+            elif not public and (auth.enabled or agents.configured) and not owner:
                 return JSONResponse({"detail": "Authentication required"}, status_code=401,
                                     headers={"Cache-Control": "no-store"})
             _, client = auth.credential(request)
-            if client == "web":
+            if owner and not public and client == "web":
                 mutation = request.method not in {"GET", "HEAD", "OPTIONS"}
                 has_origin = "origin" in request.headers
                 if (mutation or has_origin) and not auth.same_origin(request):
@@ -198,7 +209,8 @@ def install_owner_auth(app: FastAPI, auth: OwnerAuth):
     def server_info():
         from api.version import APP_VERSION
         info = {"product": "media-catalog", "api_version": 1, "app_version": APP_VERSION, "server_name": auth.server_name,
-                "auth_required": auth.enabled, "remote_enabled": auth.enabled}
+                "auth_required": auth.enabled or agents.configured, "remote_enabled": auth.enabled,
+                "scoped_client_access": 1}
         if getattr(app.state, "clz_staged_covers", False):
             info["clz_staged_covers"] = True
         if getattr(app.state, "personal_tracking", False):
@@ -224,8 +236,12 @@ def install_owner_auth(app: FastAPI, auth: OwnerAuth):
         return {"authenticated": True}
 
     @app.get("/api/auth/session")
-    def session():
-        return {"authenticated": True, "auth_required": auth.enabled}
+    def session(request: Request):
+        result = {"authenticated": True, "auth_required": auth.enabled or agents.configured}
+        credential = agent_identity(request)
+        if credential is not None:
+            result["caller"] = credential.caller()
+        return result
 
     @app.post("/api/auth/logout")
     def logout(request: Request, response: Response):

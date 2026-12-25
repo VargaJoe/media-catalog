@@ -5,6 +5,11 @@ stdio MCP adapter translates tool calls to HTTP. It requires a running server
 and uses the owner's permissions. Grant access only to trusted clients and
 configure approval for writes in the host.
 
+Servers can also provide [scoped catalog client credentials](client-access.md)
+for catalog reads and selected media-type item editing. The same HTTP bearer
+credential works with this adapter; host approval does not expand its server
+permissions.
+
 ## Connect directly
 
 Read `GET /api/server-info` to check the selected server and `auth_required`.

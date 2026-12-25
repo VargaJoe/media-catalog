@@ -24,6 +24,7 @@ static/layouts/**
 !scripts/catalog.py
 !scripts/catalog_backup.py
 !scripts/catalog_mcp.py
+!scripts/catalog_access.py
 !packaging/notices/ply/**
 !packaging/notices/pyz3950/**
 !docs/licenses/**

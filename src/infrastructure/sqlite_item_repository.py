@@ -1,6 +1,6 @@
 import os
 from datetime import date
-from typing import Any, List, Optional, Dict
+from typing import Any, Collection, List, Optional, Dict
 import json
 import re
 import uuid
@@ -521,15 +521,24 @@ class SQLiteItemRepository(ItemRepository):
                 result.append(record)
             return result
 
-    def update(self, item_id: int, item_data: MediaItemUpdate) -> Optional[MediaItem]:
+    def update(self, item_id: int, item_data: MediaItemUpdate, *,
+               allowed_media_types: Optional[Collection[str]] = None) -> Optional[MediaItem]:
         """Update an existing book."""
         with self._get_db() as db:
+            if allowed_media_types is not None:
+                # Check the latest family while holding the same write lock as
+                # the mutation; an earlier HTTP preflight is insufficient.
+                db.execute(text('BEGIN IMMEDIATE'))
             model = db.query(MediaItemModel).filter(MediaItemModel.id == item_id).first()
             if not model:
                 return None
 
             # Update only provided fields
             update_data = item_data.model_dump(exclude_unset=True)
+            if allowed_media_types is not None and (
+                    model.media_type not in allowed_media_types
+                    or update_data.get('media_type', model.media_type) not in allowed_media_types):
+                raise PermissionError('Media type is outside the client permissions')
             if 'covers' in update_data:
                 update_data['covers'] = self._validate_covers_json(update_data['covers'])
             for field, value in update_data.items():
@@ -540,13 +549,15 @@ class SQLiteItemRepository(ItemRepository):
             db.refresh(model)
             return self._model_to_domain(model)
 
-    def delete(self, item_id: int) -> bool:
+    def delete(self, item_id: int, *, allowed_media_types: Optional[Collection[str]] = None) -> bool:
         """Delete a book by ID."""
         with self._get_db() as db:
             db.execute(text('BEGIN IMMEDIATE'))
             model = db.query(MediaItemModel).filter(MediaItemModel.id == item_id).first()
             if not model:
                 return False
+            if allowed_media_types is not None and model.media_type not in allowed_media_types:
+                raise PermissionError('Media type is outside the client permissions')
             anchor_origins = db.query(ItemImportOriginModel.id).filter_by(item_id=item_id)
             if db.query(ItemImportVolumeMemberModel).filter(or_(
                     ItemImportVolumeMemberModel.item_id == item_id,
@@ -607,9 +618,15 @@ class SQLiteItemRepository(ItemRepository):
             ).all()
             return {row.meta_key: row.meta_value for row in rows}
 
-    def set_item_metadata(self, item_id: int, meta_dict: Dict[str, str]) -> None:
+    def set_item_metadata(self, item_id: int, meta_dict: Dict[str, str], *,
+                          allowed_media_types: Optional[Collection[str]] = None) -> None:
         """Upsert metadata for an item. Existing keys are updated; new ones inserted."""
         with self._get_db() as db:
+            if allowed_media_types is not None:
+                db.execute(text('BEGIN IMMEDIATE'))
+                item = db.query(MediaItemModel).filter(MediaItemModel.id == item_id).first()
+                if item is None or item.media_type not in allowed_media_types:
+                    raise PermissionError('Media type is outside the client permissions')
             existing = {
                 row.meta_key: row
                 for row in db.query(ItemMetadataModel).filter(
