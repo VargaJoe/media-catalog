@@ -1,6 +1,7 @@
 from datetime import date
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from domain.game_library import GameDetails, GameOwnership, SourceIdentity
 
 
 # Supported media types
@@ -362,6 +363,18 @@ class MediaItemCreate(PhysicalMeasurements):
     subjects: Optional[str] = None
     date_added: Optional[date] = None
     last_modified: Optional[date] = None
+    source_identity: Optional[SourceIdentity] = None
+    game: Optional[GameDetails] = None
+    ownerships: List[GameOwnership] = Field(default_factory=list, max_length=1000)
+
+    @model_validator(mode="after")
+    def validate_game_extensions(self):
+        if (self.source_identity is not None or self.game is not None or self.ownerships) and self.media_type != "game":
+            raise ValueError("Source identity, game details and ownerships require media_type=game")
+        keys = [ownership.key for ownership in self.ownerships]
+        if len(keys) != len(set(keys)):
+            raise ValueError("Ownership keys must be unique within an item")
+        return self
 
     @field_validator("media_type")
     @classmethod

@@ -4,24 +4,28 @@ from typing import Any, Collection, List, Optional, Dict
 import json
 import re
 import uuid
-from sqlalchemy import create_engine, or_, text
+from sqlalchemy import create_engine, event, or_, text
 from sqlalchemy.orm import sessionmaker, Session
 
-from domain.models import MediaItem, MediaItemCreate, MediaItemUpdate
+from domain.models import MediaItem, MediaItemCreate, MediaItemUpdate, TYPE_METADATA_MODELS
 from domain.clz_identity import ImportVolumeGroupConflict, import_volume_item_ids
 from repositories.item_repository import ItemRepository
 from infrastructure.models import (Base, MediaItemModel, ItemMetadataModel, ItemPersonModel,
                                    EnrichmentProposalModel, PhotoSaveReceiptModel,
                                    ItemImportOriginModel, ItemImportSnapshotModel, ItemImportVolumeMemberModel)
+from infrastructure.game_library import GameLibraryMixin
 
 
-class SQLiteItemRepository(ItemRepository):
+class SQLiteItemRepository(GameLibraryMixin, ItemRepository):
     """SQLite implementation of BookRepository."""
 
     def __init__(self, db_path: str = "library.db"):
         """Initialize repository with database path."""
         self.db_path = db_path
         self.engine = create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
+        @event.listens_for(self.engine, "connect")
+        def enable_foreign_keys(connection, _record):
+            connection.execute("PRAGMA foreign_keys=ON")
         self._migrate_legacy_table_names()
         Base.metadata.create_all(self.engine)
         self.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=self.engine)
@@ -323,8 +327,13 @@ class SQLiteItemRepository(ItemRepository):
             model = db.query(MediaItemModel).filter(MediaItemModel.title.ilike(title)).first()
             return self._model_to_domain(model) if model else None
 
-    def create(self, item_data: MediaItemCreate) -> MediaItem:
+    def create(self, item_data: MediaItemCreate, *,
+               allowed_media_types: Optional[Collection[str]] = None) -> MediaItem:
         """Create a new book."""
+        if item_data.source_identity is not None or item_data.game is not None or item_data.ownerships:
+            return self.create_identified_game(item_data, allowed_media_types=allowed_media_types)
+        if allowed_media_types is not None and item_data.media_type not in allowed_media_types:
+            raise PermissionError('Media type is outside the client permissions')
         with self._get_db() as db:
             model = self._domain_to_model(item_data)
             db.add(model)
@@ -525,10 +534,8 @@ class SQLiteItemRepository(ItemRepository):
                allowed_media_types: Optional[Collection[str]] = None) -> Optional[MediaItem]:
         """Update an existing book."""
         with self._get_db() as db:
-            if allowed_media_types is not None:
-                # Check the latest family while holding the same write lock as
-                # the mutation; an earlier HTTP preflight is insufficient.
-                db.execute(text('BEGIN IMMEDIATE'))
+            # Type changes and permission checks share the mutation's write lock.
+            db.execute(text('BEGIN IMMEDIATE'))
             model = db.query(MediaItemModel).filter(MediaItemModel.id == item_id).first()
             if not model:
                 return None
@@ -539,6 +546,7 @@ class SQLiteItemRepository(ItemRepository):
                     model.media_type not in allowed_media_types
                     or update_data.get('media_type', model.media_type) not in allowed_media_types):
                 raise PermissionError('Media type is outside the client permissions')
+            self._check_game_type_change(db, model, update_data.get('media_type', model.media_type))
             if 'covers' in update_data:
                 update_data['covers'] = self._validate_covers_json(update_data['covers'])
             for field, value in update_data.items():
@@ -565,6 +573,7 @@ class SQLiteItemRepository(ItemRepository):
                 raise ImportVolumeGroupConflict(
                     'This item belongs to an import physical-volume group. '
                     'Deleting it requires a coordinated group change to preserve source identity.')
+            self._prepare_game_delete(db, item_id)
             # Explicit cleanup also protects SQLite connections without FK enforcement.
             # Reused integer IDs must never inherit another item's proposals or links.
             # Retain media interpretation before dependent metadata is removed.
@@ -661,12 +670,22 @@ class SQLiteItemRepository(ItemRepository):
             ).delete(synchronize_session=False)
             db.commit()
 
-    def update_media_type(self, item_id: int, media_type: str) -> Optional[MediaItem]:
+    def update_media_type(self, item_id: int, media_type: str, *,
+                          clear_previous_type_metadata: bool = False) -> Optional[MediaItem]:
         """Change the media_type of an item."""
         with self._get_db() as db:
+            db.execute(text('BEGIN IMMEDIATE'))
             model = db.query(MediaItemModel).filter(MediaItemModel.id == item_id).first()
             if not model:
                 return None
+            self._check_game_type_change(db, model, media_type)
+            if clear_previous_type_metadata and model.media_type != media_type:
+                previous_type = TYPE_METADATA_MODELS.get(model.media_type)
+                if previous_type is not None:
+                    db.query(ItemMetadataModel).filter(
+                        ItemMetadataModel.item_id == item_id,
+                        ItemMetadataModel.meta_key.in_(previous_type.model_fields),
+                    ).delete(synchronize_session=False)
             model.media_type = media_type
             model.last_modified = date.today()
             db.commit()

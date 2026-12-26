@@ -15,6 +15,8 @@ from api.auth import OwnerAuth, install_owner_auth
 from api.agent_auth import (AgentAuth, agent_identity, require_agent_media_type,
                             require_agent_item_read, filter_agent_items)
 from api.book_photo import create_photo_router
+from api.game_library import create_game_library_router, game_operation
+from domain.game_library import GameConflict
 from api.clz_uploads import CLZCoverUploads, receive_cover_batch, upload_owner
 
 from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Form, Response, Request
@@ -124,6 +126,7 @@ def get_item_repository() -> ItemRepository:
         return SQLiteItemRepository()
 
 app.include_router(create_photo_router(get_item_repository, MEDIA_DIR))
+app.include_router(create_game_library_router(get_item_repository))
 from api.tracking import create_tracking_router
 app.include_router(create_tracking_router(get_item_repository))
 app.state.personal_tracking = 1
@@ -383,7 +386,14 @@ def get_item(item_id: int, repo: ItemRepository = Depends(get_item_repository), 
 def create_item(item: MediaItemCreate, repo: ItemRepository = Depends(get_item_repository), request: Request = None):
     """Create a new item."""
     require_agent_media_type(request, item.media_type, action="create")
-    return repo.create(item)
+    credential = agent_identity(request)
+    created = (game_operation(repo.create, item, allowed_media_types=credential.types_for("create"))
+               if credential is not None else game_operation(repo.create, item))
+    if item.source_identity is not None and credential is not None and "game" not in credential.types_for("read"):
+        # A retry returns a stable ID without revealing edits made since create.
+        return MediaItem.model_validate({**item.model_dump(exclude={"source_identity", "game", "ownerships"}),
+                                         "id": created.id})
+    return created
 
 @app.put("/api/items/{item_id}", response_model=MediaItem)
 def update_item(item_id: int, item: MediaItemUpdate, repo: ItemRepository = Depends(get_item_repository), request: Request = None):
@@ -400,6 +410,8 @@ def update_item(item_id: int, item: MediaItemUpdate, repo: ItemRepository = Depe
                         if credential is not None else repo.update(item_id, item))
     except PermissionError as error:
         raise HTTPException(403, str(error)) from error
+    except GameConflict as error:
+        raise HTTPException(409, str(error)) from error
     if not updated_item:
         raise HTTPException(status_code=404, detail="Item not found")
     return updated_item
@@ -420,6 +432,8 @@ def delete_item(item_id: int, repo: ItemRepository = Depends(get_item_repository
         raise HTTPException(403, str(error)) from error
     except ImportVolumeGroupConflict as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+    except GameConflict as error:
+        raise HTTPException(409, str(error)) from error
     if not deleted:
         raise HTTPException(status_code=404, detail="Item not found")
     return {"message": "Item deleted"}
@@ -785,17 +799,9 @@ def change_media_type(
     if payload.media_type not in MEDIA_TYPES:
         raise HTTPException(status_code=400, detail=f"Invalid media_type. Allowed: {MEDIA_TYPES}")
 
-    # Clear old metadata if requested
-    if payload.clear_previous_type_metadata and hasattr(repo, 'delete_item_metadata_keys'):
-        from domain.models import TYPE_METADATA_MODELS
-        item = repo.get_by_id(item_id)
-        if item:
-            old_model = TYPE_METADATA_MODELS.get(item.media_type)
-            if old_model:
-                old_keys = list(old_model.model_fields.keys())
-                repo.delete_item_metadata_keys(item_id, old_keys)
-
-    updated = repo.update_media_type(item_id, payload.media_type)
+    # Validate relationships and clear metadata in the same transaction.
+    updated = game_operation(repo.update_media_type, item_id, payload.media_type,
+                             clear_previous_type_metadata=payload.clear_previous_type_metadata)
     if not updated:
         raise HTTPException(status_code=404, detail="Item not found")
     return updated

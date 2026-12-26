@@ -22,7 +22,8 @@ SCOPES = frozenset({"catalog:read", "items:write"})
 ACTIONS = ("read", "create", "update", "delete")
 READ_ROUTES = tuple(re.compile(pattern + r"\Z") for pattern in (
     r"/api/(?:server-info|auth/session|catalog-page|items|items/search|enrichment-fields)",
-    r"/api/items/[0-9]+(?:/(?:metadata|origins|people))?",
+    r"/api/items/by-source",
+    r"/api/items/[0-9]+(?:/(?:metadata|origins|people|game|ownerships|source-identities))?",
     r"/api/people(?:/search|/[0-9]+(?:/items)?)?",
     r"/api/tracking/(?:info|targets|history|progress|lists|collections|series-preview|groups|export)",
     r"/api/tracking/items/[0-9]+",
@@ -32,9 +33,9 @@ READ_ROUTES = tuple(re.compile(pattern + r"\Z") for pattern in (
     r"/media(?:/.*)?",
 ))
 WRITE_ROUTES = {
-    "POST": re.compile(r"/api/items\Z"),
-    "PUT": re.compile(r"/api/items/[0-9]+(?:/metadata)?\Z"),
-    "DELETE": re.compile(r"/api/items/[0-9]+\Z"),
+    "POST": re.compile(r"/api/items(?:/[0-9]+/ownerships)?\Z"),
+    "PUT": re.compile(r"/api/items/[0-9]+(?:/metadata|/game|/source-identities|/ownerships/[A-Za-z0-9._:-]+)?\Z"),
+    "DELETE": re.compile(r"/api/items/[0-9]+(?:/ownerships/[A-Za-z0-9._:-]+)?\Z"),
 }
 
 
