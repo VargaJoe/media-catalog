@@ -62,7 +62,7 @@ class RemoteServerTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/server-info").json(), {
             "product": "media-catalog", "api_version": 1, "app_version": (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip(), "server_name": "Media Catalog",
             "auth_required": True, "remote_enabled": True, "scoped_client_access": 1, "api_key_management": 1,
-            "game_library": 1})
+            "game_library": 1, "game_library_ui": 1})
         for route in ("/api/items", "/api/people", "/api/auth/session", "/api/anything-new",
                       "/media/cover.txt", "/media/missing.txt"):
             self.assertEqual(self.client.get(route).status_code, 401, route)

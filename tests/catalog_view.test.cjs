@@ -68,3 +68,41 @@ test('detailed fields retain known zero values and never invent absent metadata'
  assert.deepEqual(fields({media_type:'movie',isbn:'not-a-book-id',format:'Blu-ray',genre:'Drama'}),[['Formátum','Blu-ray'],['Műfaj','Drama']]);
  assert.deepEqual(fields({media_type:'book',publisher:null,isbn:' '}),[]);
 });
+
+test('game store and platform filters match one ownership row and combine with DLC state',()=>{
+ const fixture = [
+  {id:1,title:'A',media_type:'game',game_summary:{is_dlc:false,base_game_id:null,ownerships:[{store:'Steam',platform:'PC'},{store:'GOG',platform:'XBOX360'}]}},
+  {id:2,title:'B',media_type:'game',game_summary:{is_dlc:false,base_game_id:null,ownerships:[{store:'Steam',platform:'XBOX360'}]}},
+  {id:3,title:'C',media_type:'game',game_summary:{is_dlc:true,base_game_id:1,base_game_title:'A',ownerships:[{store:'Steam',platform:'PC'}]}},
+  {id:4,title:'D',media_type:'game',game_summary:{is_dlc:true,base_game_id:null,ownerships:[{store:'GOG',platform:null}]}},
+  {id:5,title:'E',media_type:'game',game_summary:{is_dlc:false,base_game_id:null,ownerships:[]}},
+  {id:6,title:'F',media_type:'book'},
+  {id:7,title:'G',media_type:'game'}
+ ];
+ const before = JSON.stringify(fixture);
+ const ids = filters => select(fixture,{sort:'title',...filters}).map(item=>item.id);
+ assert.deepEqual(ids({gameStore:'steam',gamePlatform:'xbox360'}),[2]);
+ assert.deepEqual(ids({gameStore:'GOG',gamePlatform:'PC'}),[]);
+ assert.deepEqual(ids({gameKind:'base'}),[1,2,5]);
+ assert.deepEqual(ids({gameKind:'dlc'}),[3,4]);
+ assert.deepEqual(ids({gameKind:'linked'}),[3]);
+ assert.deepEqual(ids({gameKind:'unlinked',gameStore:'GOG'}),[4]);
+ assert.deepEqual(ids({query:'steam pc'}),[1,3]);
+ assert.deepEqual(ids({mediaType:'book',gameKind:'dlc'}),[]);
+ assert.deepEqual(ids({}),[1,2,3,4,5,6,7]);
+ assert.equal(JSON.stringify(fixture),before);
+});
+
+test('game filter options include only active structured summaries and preserve literal store names',()=>{
+ const {gameFilterOptions}=require('../static/catalog-view.js');
+ const fixture=[{media_type:'game',acquisition_source:'Legacy shop',game_summary:{ownerships:[
+  {store:'Steam',platform:'PC'},{store:'steam',platform:'pc'},{store:'T%_',platform:'XBOX360'},
+  {store:null,platform:null},{store:'',platform:' '}
+ ]}},{media_type:'book',game_summary:{ownerships:[{store:'Other media',platform:'Other'}]}}];
+ const choices=gameFilterOptions(fixture);
+ assert.equal(choices.stores.length,2);
+ assert.ok(choices.stores.includes('T%_'));
+ assert.equal(choices.platforms.length,2);
+ assert.deepEqual(select(fixture,{gameStore:'T%_'}),[fixture[0]]);
+ assert.deepEqual(select(fixture,{gameStore:'T.*'}),[]);
+});

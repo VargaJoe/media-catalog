@@ -179,6 +179,37 @@ class GameLibraryMixin:
             self._game_item(db, item_id, allowed_media_types)
             return self._set_game_details(db, item_id, details, allowed_media_types)
 
+    def game_library_summary(self, *, allowed_media_types=None):
+        """Read card/filter data in one snapshot without materializing private fields."""
+        if allowed_media_types is not None and "game" not in allowed_media_types:
+            raise PermissionError("Media type is outside the client permissions")
+        with self._get_db() as db, db.begin():
+            db.execute(text("BEGIN IMMEDIATE"))
+            games = db.query(
+                MediaItemModel.id, MediaItemModel.title,
+                GameProfileModel.is_dlc, GameProfileModel.base_game_id,
+            ).outerjoin(GameProfileModel, GameProfileModel.item_id == MediaItemModel.id).filter(
+                MediaItemModel.media_type == "game").order_by(MediaItemModel.id).all()
+            titles = {row.id: row.title for row in games}
+            items = {
+                row.id: {"item_id": row.id, "is_dlc": bool(row.is_dlc),
+                         "base_game_id": row.base_game_id,
+                         "base_game_title": titles.get(row.base_game_id), "ownerships": []}
+                for row in games
+            }
+            ownerships = db.query(
+                GameOwnershipModel.item_id, GameOwnershipModel.ownership_key,
+                GameOwnershipModel.store, GameOwnershipModel.platform,
+            ).join(MediaItemModel, MediaItemModel.id == GameOwnershipModel.item_id).filter(
+                MediaItemModel.media_type == "game", GameOwnershipModel.deleted.is_(False),
+                GameOwnershipModel.item_id.isnot(None),
+            ).order_by(GameOwnershipModel.item_id, GameOwnershipModel.ownership_key)
+            for row in ownerships:
+                items[row.item_id]["ownerships"].append({
+                    "key": row.ownership_key, "store": row.store, "platform": row.platform,
+                })
+            return {"items": list(items.values())}
+
     def list_game_ownerships(self, item_id, *, allowed_media_types=None):
         with self._get_db() as db, db.begin():
             db.execute(text("BEGIN IMMEDIATE"))

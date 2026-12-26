@@ -18,8 +18,11 @@
             if (state.mediaType && state.mediaType !== 'all' && item.media_type !== state.mediaType) return false;
             if ((state.owned || state.ownership === 'owned') && item.collection_status === false) return false;
             if (state.ownership === 'missing' && item.collection_status !== false) return false;
+            if (!matchesGame(item, state)) return false;
             if (letter && letter !== 'all' && !String(item.title ?? '').normalize('NFC').toLocaleLowerCase('hu').startsWith(letter)) return false;
-            const searchable = fold([item.title, item.subtitle, item.authors, item.isbn].filter(Boolean).join(' '));
+            const gameWords = item.media_type === 'game' ? [item.game_summary?.base_game_title,
+                ...(item.game_summary?.ownerships || []).flatMap(row => [row.store, row.platform])] : [];
+            const searchable = fold([item.title, item.subtitle, item.authors, item.isbn, ...gameWords].filter(Boolean).join(' '));
             if (isbnQuery && String(item.isbn ?? '').replace(/[\s-]/g, '').toUpperCase().includes(compactQuery)) return true;
             return words.every(word => searchable.includes(word));
         });
@@ -35,6 +38,33 @@
         const factor = direction === defaultDirection(state.sort) ? 1 : -1;
         result.sort((a, b) => factor * compare(a, b));
         return result;
+    }
+    function matchesGame(item, state) {
+        const kind = state.gameKind || 'all';
+        if (!state.gameStore && !state.gamePlatform && kind === 'all') return true;
+        const game = item.game_summary;
+        if (item.media_type !== 'game' || !game) return false;
+        if (kind === 'base' && game.is_dlc) return false;
+        if (kind === 'dlc' && !game.is_dlc) return false;
+        if (kind === 'linked' && (!game.is_dlc || game.base_game_id == null)) return false;
+        if (kind === 'unlinked' && (!game.is_dlc || game.base_game_id != null)) return false;
+        // A store/platform pair must describe the same ownership, not two rows.
+        return (!state.gameStore && !state.gamePlatform) || (game.ownerships || []).some(row =>
+            (!state.gameStore || fold(row.store) === fold(state.gameStore)) &&
+            (!state.gamePlatform || fold(row.platform) === fold(state.gamePlatform)));
+    }
+    function gameFilterOptions(items) {
+        const values = field => {
+            const unique = new Map();
+            for (const item of items) {
+                if (item.media_type !== 'game') continue;
+                for (const row of item.game_summary?.ownerships || []) {
+                    if (typeof row[field] === 'string' && row[field].trim()) unique.set(fold(row[field]), row[field]);
+                }
+            }
+            return [...unique.values()].sort((a, b) => a.localeCompare(b, 'hu', {numeric: true}));
+        };
+        return {stores: values('store'), platforms: values('platform')};
     }
     function fields(item) {
         const values = [['Kiadó', item.publisher]];
@@ -57,7 +87,7 @@
     function icon(name) {
         return `<svg class="catalog-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || ''}</svg>`;
     }
-    const view = Object.freeze({select, fields, icon, defaultDirection, directionLabel});
+    const view = Object.freeze({select, fields, icon, defaultDirection, directionLabel, gameFilterOptions});
     root.CatalogView = view;
     if (typeof module !== 'undefined' && module.exports) module.exports = view;
 })(typeof window !== 'undefined' ? window : globalThis);
