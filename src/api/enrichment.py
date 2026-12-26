@@ -1,5 +1,6 @@
 """Catalog operations shared by the UI, REST clients and the MCP adapter."""
-from fastapi import Depends, HTTPException, Query, Response
+from fastapi import Depends, HTTPException, Query, Response, Request
+from api.agent_auth import agent_identity
 from sqlalchemy import or_
 
 from domain.enrichment import CONTRIBUTOR_FIELDS, ENRICHMENT_FIELDS, ApplyEnrichment, EnrichmentRequest, RevisionRequest
@@ -41,7 +42,7 @@ def install_enrichment_routes(app, get_repository, search_books):
                      missing: str | None = None,
                      after_id: int | None = Query(None, ge=0),
                      offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100),
-                     repo=Depends(get_repository)):
+                     repo=Depends(get_repository), request: Request = None):
         """Bounded catalog read for agents/batches. Language and genre are literal case-insensitive matches.
 
         Use next_after_id for batches that fill missing fields while traversing;
@@ -53,6 +54,9 @@ def install_enrichment_routes(app, get_repository, search_books):
             raise HTTPException(422, "Unsupported missing-field filter")
         with repo.SessionLocal() as db:
             query = db.query(MediaItemModel)
+            credential = agent_identity(request)
+            if credential is not None:
+                query = query.filter(MediaItemModel.media_type.in_(credential.types_for("read")))
             if media_type:
                 query = query.filter(MediaItemModel.media_type == media_type)
             if language:

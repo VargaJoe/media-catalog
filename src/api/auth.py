@@ -168,6 +168,8 @@ def install_owner_auth(app: FastAPI, auth: OwnerAuth, *, agent_auth: AgentAuth |
     app.state.owner_auth = auth
     agents = agent_auth if agent_auth is not None else AgentAuth.from_environment()
     app.state.agent_auth = agents
+    from api.access_keys import install_access_key_routes
+    install_access_key_routes(app, auth, agents)
 
     @app.middleware("http")
     async def protect_catalog(request: Request, call_next):
@@ -192,7 +194,8 @@ def install_owner_auth(app: FastAPI, auth: OwnerAuth, *, agent_auth: AgentAuth |
                 mutation = request.method not in {"GET", "HEAD", "OPTIONS"}
                 has_origin = "origin" in request.headers
                 if (mutation or has_origin) and not auth.same_origin(request):
-                    return JSONResponse({"detail": "Same-origin request required"}, status_code=403)
+                    return JSONResponse({"detail": "Same-origin request required"}, status_code=403,
+                                        headers={"Cache-Control": "no-store"})
         response = await call_next(request)
         if protected:
             response.headers["Cache-Control"] = "no-store"
@@ -210,7 +213,7 @@ def install_owner_auth(app: FastAPI, auth: OwnerAuth, *, agent_auth: AgentAuth |
         from api.version import APP_VERSION
         info = {"product": "media-catalog", "api_version": 1, "app_version": APP_VERSION, "server_name": auth.server_name,
                 "auth_required": auth.enabled or agents.configured, "remote_enabled": auth.enabled,
-                "scoped_client_access": 1}
+                "scoped_client_access": 1, "api_key_management": 1}
         if getattr(app.state, "clz_staged_covers", False):
             info["clz_staged_covers"] = True
         if getattr(app.state, "personal_tracking", False):

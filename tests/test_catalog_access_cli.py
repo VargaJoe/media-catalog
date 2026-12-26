@@ -59,6 +59,21 @@ class CatalogAccessCliTests(unittest.TestCase):
             self.assertEqual(self.registry.stat().st_mode & 0o777, 0o600)
             self.assertEqual(self.output.stat().st_mode & 0o777, 0o600)
 
+    def test_init_and_granular_permissions_share_the_owner_registry_format(self):
+        cli.run(['init', '--registry', str(self.registry)])
+        with self.assertRaises(FileExistsError):
+            cli.run(['init', '--registry', str(self.registry)])
+        summary = cli.run(self.issue_args() + ['--permission', 'game:create'])
+        self.assertEqual(summary['permissions'], {'game': ['create']})
+        self.assertEqual(summary['scopes'], ['items:write'])
+        payload = json.loads(self.registry.read_text())
+        self.assertEqual(payload['schema_version'], 2)
+        before = payload['credentials'][0]['token_sha256']
+        updated = cli.run(['set-scope', '--registry', str(self.registry), '--id', 'reader',
+                          '--permission', 'book:read', '--permission', 'game:update'])
+        self.assertEqual(updated['permissions'], {'book': ['read'], 'game': ['update']})
+        self.assertEqual(json.loads(self.registry.read_text())['credentials'][0]['token_sha256'], before)
+
     def test_scope_and_revocation_preserve_key_and_other_credentials(self):
         cli.run(self.issue_args())
         second = self.root / 'private' / 'second.json'

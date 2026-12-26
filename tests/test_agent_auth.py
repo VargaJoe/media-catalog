@@ -128,6 +128,7 @@ class AgentAuthTests(unittest.TestCase):
         self.assertEqual(session.json(), {"authenticated": True, "auth_required": True, "caller": {
             "type": "agent", "id": "fixture-client", "catalog_id": self.catalog,
             "scopes": ["catalog:read"], "media_types": ["game"],
+            "permissions": {media_type: ["read"] for media_type in ("book", "comic", "movie", "game", "music", "board_game")},
         }})
         self.assert_private(session)
         self.assertEqual(self.client.head("/media/cover.txt", headers=self.headers).status_code, 200)

@@ -17,6 +17,7 @@
     <link id="layout-stylesheet" rel="stylesheet" href="/layouts/dense-v1.css">
     <link rel="stylesheet" href="/static/catalog-layout.css?v=skins-2">
     <link rel="stylesheet" href="/static/app-shell.css?v=launcher-settings-1">
+    <link rel="stylesheet" href="/static/api-keys.css?v=1">
     <link rel="stylesheet" href="/static/whole-app.css?v=launcher-settings-1">
     <link rel="stylesheet" href="/static/personal-tracking.css?v=2">
 </head>
@@ -130,6 +131,7 @@
                 <button id="settings-category-general" type="button" data-settings-category="general" aria-controls="settings-pane-general">Általános<span aria-hidden="true">›</span></button>
                 <button id="settings-category-appearance" type="button" data-settings-category="appearance" aria-controls="settings-pane-appearance">Megjelenés<span aria-hidden="true">›</span></button>
                 <button id="settings-category-catalog" type="button" data-settings-category="catalog" aria-controls="settings-pane-catalog">Katalógus és kapcsolat<span aria-hidden="true">›</span></button>
+                <button id="settings-category-api-keys" type="button" data-settings-category="api-keys" aria-controls="settings-pane-api-keys">API-kulcsok<span aria-hidden="true">›</span></button>
                 <button id="settings-category-about" type="button" data-settings-category="about" aria-controls="settings-pane-about">Névjegy<span aria-hidden="true">›</span></button>
             </nav>
             <div id="settings-content" class="settings-content">
@@ -160,6 +162,13 @@
                     </div>
                     <span id="remembered-login-message" role="status" aria-live="polite" hidden></span>
                 </section>
+                </div>
+            </section>
+            <section id="settings-pane-api-keys" data-settings-pane="api-keys" aria-labelledby="settings-api-keys-title" hidden>
+                <h3 id="settings-api-keys-title" tabindex="-1">API-kulcsok</h3>
+                <p class="settings-help">Adj külön hozzáférést az alkalmazásoknak és az AI-agenteknek. Médiatípusonként külön választható az olvasás, hozzáadás, szerkesztés és törlés.</p>
+                <div id="api-keys-root" class="api-keys-root" aria-busy="false">
+                    <p class="settings-help" role="status">A kezeléshez nyiss meg egy katalógust.</p>
                 </div>
             </section>
             <section id="settings-pane-appearance" data-settings-pane="appearance" aria-labelledby="settings-display-title" hidden>
@@ -202,6 +211,7 @@
     <script src="/static/whole-app.js?v=0.6.0-beta.8"></script>
     <script src="/static/personal-tracking.js?v=2"></script>
     <script src="/static/catalog-entry.js?v=launcher-settings-1"></script>
+    <script src="/static/api-keys.js?v=1"></script>
     <script src="/static/catalog-lifecycle.js"></script>
     <script src="/static/android-catalog.js"></script>
     <script src="/static/connection-ui.js?v=skins-1"></script>
