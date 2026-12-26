@@ -26,7 +26,7 @@ RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 # the runtime image would leave the original files in an earlier layer.
 COPY src/ src/
 COPY main.py .
-COPY scripts/catalog.py scripts/catalog_backup.py scripts/catalog_mcp.py scripts/
+COPY scripts/catalog.py scripts/catalog_backup.py scripts/catalog_mcp.py scripts/catalog_access.py scripts/
 RUN python -m compileall -q -b --invalidation-mode unchecked-hash main.py src scripts && \
     find src scripts -type f ! -name '*.pyc' -delete
 

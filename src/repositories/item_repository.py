@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Any, List, Optional, Dict
+from typing import Any, Collection, List, Optional, Dict
 from domain.models import MediaItem, MediaItemCreate, MediaItemUpdate
 
 
@@ -49,12 +49,13 @@ class ItemRepository(ABC):
         raise NotImplementedError("This repository does not support import origins")
 
     @abstractmethod
-    def update(self, item_id: int, item_data: MediaItemUpdate) -> Optional[MediaItem]:
+    def update(self, item_id: int, item_data: MediaItemUpdate, *,
+               allowed_media_types: Optional[Collection[str]] = None) -> Optional[MediaItem]:
         """Update an existing item."""
         pass
 
     @abstractmethod
-    def delete(self, item_id: int) -> bool:
+    def delete(self, item_id: int, *, allowed_media_types: Optional[Collection[str]] = None) -> bool:
         """Delete an item by ID."""
         pass
 
@@ -69,7 +70,8 @@ class ItemRepository(ABC):
         pass
 
     @abstractmethod
-    def set_item_metadata(self, item_id: int, meta_dict: Dict[str, str]) -> None:
+    def set_item_metadata(self, item_id: int, meta_dict: Dict[str, str], *,
+                          allowed_media_types: Optional[Collection[str]] = None) -> None:
         """Set type-specific metadata for an item (upsert)."""
         pass
 
