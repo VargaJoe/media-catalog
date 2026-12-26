@@ -12,7 +12,8 @@ if env_file:
     load_dotenv(env_file, override=False, interpolate=False)
 
 from api.auth import OwnerAuth, install_owner_auth
-from api.agent_auth import AgentAuth, agent_identity, require_agent_media_type
+from api.agent_auth import (AgentAuth, agent_identity, require_agent_media_type,
+                            require_agent_item_read, filter_agent_items)
 from api.book_photo import create_photo_router
 from api.clz_uploads import CLZCoverUploads, receive_cover_batch, upload_owner
 
@@ -356,31 +357,32 @@ def import_cover_from_search(payload: CoverImportRequest):
 @app.get("/api/items", response_model=List[MediaItem])
 def get_items(
     media_type: Optional[str] = None,
-    repo: ItemRepository = Depends(get_item_repository)
+    repo: ItemRepository = Depends(get_item_repository), request: Request = None
 ):
     """Get all items, optionally filtered by a supported media type."""
     if media_type and media_type != "all" and media_type not in MEDIA_TYPES:
         raise HTTPException(status_code=400, detail=f"Invalid media_type. Allowed: {MEDIA_TYPES}")
-    return repo.get_all(media_type=media_type)
+    return filter_agent_items(request, repo.get_all(media_type=media_type))
 
 @app.get("/api/items/search", response_model=List[MediaItem])
-def search_items(query: str, repo: ItemRepository = Depends(get_item_repository)):
+def search_items(query: str, repo: ItemRepository = Depends(get_item_repository), request: Request = None):
     """Search items."""
-    return repo.search(query)
+    return filter_agent_items(request, repo.search(query))
 
 
 @app.get("/api/items/{item_id}", response_model=MediaItem)
-def get_item(item_id: int, repo: ItemRepository = Depends(get_item_repository)):
+def get_item(item_id: int, repo: ItemRepository = Depends(get_item_repository), request: Request = None):
     """Get an item by ID."""
     item = repo.get_by_id(item_id)
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
+    require_agent_item_read(request, item)
     return item
 
 @app.post("/api/items", response_model=MediaItem)
 def create_item(item: MediaItemCreate, repo: ItemRepository = Depends(get_item_repository), request: Request = None):
     """Create a new item."""
-    require_agent_media_type(request, item.media_type)
+    require_agent_media_type(request, item.media_type, action="create")
     return repo.create(item)
 
 @app.put("/api/items/{item_id}", response_model=MediaItem)
@@ -394,7 +396,7 @@ def update_item(item_id: int, item: MediaItemUpdate, repo: ItemRepository = Depe
         proposed_type = item.media_type if "media_type" in item.model_fields_set else existing.media_type
         require_agent_media_type(request, proposed_type, existing_type=existing.media_type)
     try:
-        updated_item = (repo.update(item_id, item, allowed_media_types=credential.media_types)
+        updated_item = (repo.update(item_id, item, allowed_media_types=credential.types_for("update"))
                         if credential is not None else repo.update(item_id, item))
     except PermissionError as error:
         raise HTTPException(403, str(error)) from error
@@ -410,9 +412,9 @@ def delete_item(item_id: int, repo: ItemRepository = Depends(get_item_repository
         existing = repo.get_by_id(item_id)
         if not existing:
             raise HTTPException(status_code=404, detail="Item not found")
-        require_agent_media_type(request, existing.media_type, existing_type=existing.media_type)
+        require_agent_media_type(request, existing.media_type, action="delete")
     try:
-        deleted = (repo.delete(item_id, allowed_media_types=credential.media_types)
+        deleted = (repo.delete(item_id, allowed_media_types=credential.types_for("delete"))
                    if credential is not None else repo.delete(item_id))
     except PermissionError as error:
         raise HTTPException(403, str(error)) from error
@@ -553,8 +555,14 @@ def delete_person(person_id: int, repo: PersonRepository = Depends(get_person_re
 # ============== Item-Person Relationships API ==============
 
 @app.get("/api/items/{item_id}/people", response_model=List[ItemPerson])
-def get_people_for_item(item_id: int, repo: ItemPersonRepository = Depends(get_item_person_repository)):
+def get_people_for_item(item_id: int, repo: ItemPersonRepository = Depends(get_item_person_repository),
+                        request: Request = None, item_repo: ItemRepository = Depends(get_item_repository)):
     """Get all people associated with a book (with roles)."""
+    if agent_identity(request) is not None:
+        item = item_repo.get_by_id(item_id)
+        if not item:
+            raise HTTPException(404, "Item not found")
+        require_agent_item_read(request, item)
     return repo.get_people_for_item(item_id)
 
 @app.post("/api/items/{item_id}/people", response_model=ItemPerson)
@@ -794,20 +802,24 @@ def change_media_type(
 
 
 @app.get("/api/items/{item_id}/metadata")
-def get_item_metadata(item_id: int, repo: ItemRepository = Depends(get_item_repository)):
+def get_item_metadata(item_id: int, repo: ItemRepository = Depends(get_item_repository), request: Request = None):
     """Get type-specific metadata for an item."""
-    if not repo.get_by_id(item_id):
+    item = repo.get_by_id(item_id)
+    if not item:
         raise HTTPException(status_code=404, detail="Item not found")
+    require_agent_item_read(request, item)
     if hasattr(repo, 'get_item_metadata'):
         return repo.get_item_metadata(item_id)
     return {}
 
 
 @app.get("/api/items/{item_id}/origins")
-def get_item_import_origins(item_id: int, repo: ItemRepository = Depends(get_item_repository)):
+def get_item_import_origins(item_id: int, repo: ItemRepository = Depends(get_item_repository), request: Request = None):
     """Read immutable Collector sources, including differing raw identifiers."""
-    if not repo.get_by_id(item_id):
+    item = repo.get_by_id(item_id)
+    if not item:
         raise HTTPException(status_code=404, detail="Item not found")
+    require_agent_item_read(request, item)
     return repo.get_import_origins(item_id, include_snapshots=True)
 
 
@@ -823,6 +835,7 @@ def set_item_metadata(
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
 
+    require_agent_media_type(request, item.media_type, action="update")
     metadata_model = TYPE_METADATA_MODELS.get(item.media_type)
     if not metadata_model:
         raise HTTPException(status_code=400, detail=f"No metadata model for {item.media_type}")
@@ -833,12 +846,11 @@ def set_item_metadata(
         raise HTTPException(status_code=422, detail=str(error)) from error
 
     normalized_metadata = validated.model_dump(exclude_unset=True)
-    require_agent_media_type(request, item.media_type, existing_type=item.media_type)
     if hasattr(repo, 'set_item_metadata'):
         credential = agent_identity(request)
         try:
             if credential is not None:
-                repo.set_item_metadata(item_id, normalized_metadata, allowed_media_types=credential.media_types)
+                repo.set_item_metadata(item_id, normalized_metadata, allowed_media_types=credential.types_for("update"))
             else:
                 repo.set_item_metadata(item_id, normalized_metadata)
         except PermissionError as error:

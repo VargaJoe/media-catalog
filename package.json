@@ -4,7 +4,8 @@
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
-    "test:client": "node --test tests/test_catalog_client.cjs tests/test_render_safety.cjs tests/photo_intake.test.cjs tests/photo_recognition.test.cjs tests/remembered_login.test.cjs tests/catalog_view.test.cjs tests/android_catalog.test.cjs tests/clz_upload.test.cjs tests/cli_template_compat.test.cjs",
+    "test:client": "node --test tests/test_catalog_client.cjs tests/test_render_safety.cjs tests/photo_intake.test.cjs tests/photo_recognition.test.cjs tests/remembered_login.test.cjs tests/catalog_view.test.cjs tests/android_catalog.test.cjs tests/clz_upload.test.cjs tests/cli_template_compat.test.cjs tests/api_keys.test.cjs",
+    "test:api-keys": "node tests/api_keys.e2e.cjs",
     "test:launcher-settings": "node tests/launcher_settings.e2e.cjs",
     "test:clz-upload": "node tests/clz_upload.e2e.cjs",
     "test:browser-photo": "node tests/browser_photo.e2e.cjs",
