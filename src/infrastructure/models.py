@@ -207,3 +207,51 @@ class ItemImportVolumeMemberModel(Base):
         CheckConstraint("part_count >= 2 AND part_number >= 1 AND part_number <= part_count",
                         name="ck_item_import_volume_members_part"),
     )
+
+
+class GameProfileModel(Base):
+    """Optional structured game relationship; existing metadata stays independent."""
+    __tablename__ = "game_profiles"
+
+    item_id = Column(Integer, ForeignKey("media_items.id", ondelete="CASCADE"), primary_key=True)
+    is_dlc = Column(Boolean, nullable=False, default=False)
+    base_game_id = Column(Integer, ForeignKey("media_items.id", ondelete="RESTRICT"), index=True)
+
+    __table_args__ = (
+        CheckConstraint("base_game_id IS NULL OR is_dlc = 1", name="ck_game_profiles_parent_requires_dlc"),
+        CheckConstraint("base_game_id IS NULL OR base_game_id != item_id", name="ck_game_profiles_no_self_parent"),
+    )
+
+
+class GameSourceIdentityModel(Base):
+    """An immutable source key whose null item_id permanently records deletion."""
+    __tablename__ = "game_source_identities"
+
+    namespace = Column(String(200), primary_key=True)
+    source_key = Column(Text, primary_key=True)
+    item_id = Column(Integer, ForeignKey("media_items.id", ondelete="SET NULL"), index=True)
+    create_fingerprint = Column(String(64))
+
+
+class GameOwnershipModel(Base):
+    """Per-game ownership keys retain their original create receipt after edits."""
+    __tablename__ = "game_ownerships"
+
+    id = Column(String(36), primary_key=True)
+    item_id = Column(Integer, ForeignKey("media_items.id", ondelete="SET NULL"), index=True)
+    ownership_key = Column(String(200), nullable=False)
+    create_fingerprint = Column(String(64), nullable=False)
+    deleted = Column(Boolean, nullable=False, default=False)
+    store = Column(Text)
+    platform = Column(Text)
+    external_id = Column(Text)
+    url = Column(Text)
+    acquired_on = Column(Date)
+    price = Column(Text)
+    acquisition_status = Column(Text)
+    source_reference = Column(Text)
+    source_payload_json = Column(Text, nullable=False, default="{}")
+
+    __table_args__ = (
+        UniqueConstraint("item_id", "ownership_key", name="uq_game_ownerships_item_key"),
+    )

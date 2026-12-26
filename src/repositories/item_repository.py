@@ -32,7 +32,8 @@ class ItemRepository(ABC):
         pass
 
     @abstractmethod
-    def create(self, book_data: MediaItemCreate) -> MediaItem:
+    def create(self, book_data: MediaItemCreate, *,
+               allowed_media_types: Optional[Collection[str]] = None) -> MediaItem:
         """Create a new book."""
         pass
 
@@ -81,6 +82,7 @@ class ItemRepository(ABC):
         pass
 
     @abstractmethod
-    def update_media_type(self, item_id: int, media_type: str) -> Optional[MediaItem]:
+    def update_media_type(self, item_id: int, media_type: str, *,
+                          clear_previous_type_metadata: bool = False) -> Optional[MediaItem]:
         """Change the media type of an item."""
         pass

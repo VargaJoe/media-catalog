@@ -6,6 +6,10 @@ UUID, has an expiry and separate read/create/update/delete permissions for each
 media type. Normal owner sign-in
 continues to work independently.
 
+See [Game library API](game-library-api.md) for structured store/platform
+ownership, DLC relationships and retry-safe external identities using these
+same per-media permissions.
+
 ## Server configuration
 
 Set `MEDIA_CATALOG_AGENT_CREDENTIALS_FILE` to an absolute private file path in

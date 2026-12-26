@@ -210,6 +210,8 @@ class ImportOriginRepositoryTests(unittest.TestCase):
         item = self.repo.create_with_import_origin(MediaItemCreate(title='Disposable item'), source_record())
         self.repo.engine.dispose()
         with self.repo.engine.connect() as connection:
+            # Deliberately simulate a legacy connection without FK enforcement.
+            connection.exec_driver_sql('PRAGMA foreign_keys=OFF')
             self.assertEqual(connection.exec_driver_sql('PRAGMA foreign_keys').scalar_one(), 0)
         self.assertTrue(self.repo.delete(item.id))
         self.assertEqual(self.counts(), (0, 0, 0))

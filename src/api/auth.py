@@ -213,7 +213,8 @@ def install_owner_auth(app: FastAPI, auth: OwnerAuth, *, agent_auth: AgentAuth |
         from api.version import APP_VERSION
         info = {"product": "media-catalog", "api_version": 1, "app_version": APP_VERSION, "server_name": auth.server_name,
                 "auth_required": auth.enabled or agents.configured, "remote_enabled": auth.enabled,
-                "scoped_client_access": 1, "api_key_management": 1}
+                "scoped_client_access": 1, "api_key_management": 1,
+                "game_library": 1}
         if getattr(app.state, "clz_staged_covers", False):
             info["clz_staged_covers"] = True
         if getattr(app.state, "personal_tracking", False):
