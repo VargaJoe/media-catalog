@@ -439,6 +439,36 @@ class AgentAuthTests(unittest.TestCase):
         self.assertEqual(direct.media_type, "book")
         self.assertEqual(self.module.delete_item(direct.id, self.items), {"message": "Item deleted"})
 
+    def test_scoped_core_cover_edits_keep_only_existing_item_references(self):
+        legacy = self.document["credentials"][0]
+        self.document = {"schema_version": 2, "credentials": [{
+            key: value for key, value in legacy.items() if key not in {"scopes", "media_types"}
+        }]}
+        self.document["credentials"][0]["permissions"] = {"game": ["read", "create", "update", "delete"]}
+        self.save()
+        book = self.items.create(MediaItemCreate(title="Synthetic reference book", media_type="book",
+                                                covers='["covers/book.png"]'))
+        covers = json.dumps(["covers/book.png"])
+        for extension in ({}, {"source_identity": {"namespace": "synthetic-cover", "key": "game"}},
+                          {"game": {"is_dlc": False}}):
+            result = self.client.post("/api/items", headers=self.headers,
+                json={"title": "Synthetic game", "media_type": "game", "covers": covers, **extension})
+            self.assertEqual(result.status_code, 403, result.text)
+        game = self.items.create(MediaItemCreate(title="Synthetic existing game", media_type="game",
+                    covers='["covers/one.png", {"path":"covers/two.png", "role":"alternate"}]'))
+        route = f"/api/items/{game.id}"
+        before = self.items.get_by_id(game.id).covers
+        result = self.client.put(route, headers=self.headers, json={"covers": covers})
+        self.assertEqual(result.status_code, 403, result.text)
+        self.assertEqual(self.items.get_by_id(game.id).covers, before)
+        retained = '[{"path":"covers/two.png", "role":"alternate"}]'
+        result = self.client.put(route, headers=self.headers, json={"covers": retained})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(json.loads(result.json()["covers"]), json.loads(retained))
+        result = self.client.put(route, headers=self.owner_headers(), json={"covers": covers})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(self.items.get_by_id(book.id).covers, '["covers/book.png"]')
+
 
 if __name__ == "__main__":
     unittest.main()

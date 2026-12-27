@@ -10,6 +10,10 @@ See [Game library API](game-library-api.md) for structured store/platform
 ownership, DLC relationships and retry-safe external identities using these
 same per-media permissions.
 
+See [Scoped cover API](scoped-covers.md) for byte-preserving image uploads,
+item-scoped image reads and durable upload receipts. Attaching a cover to an
+existing item uses its `update` permission; image reads use `read`.
+
 ## Server configuration
 
 Set `MEDIA_CATALOG_AGENT_CREDENTIALS_FILE` to an absolute private file path in

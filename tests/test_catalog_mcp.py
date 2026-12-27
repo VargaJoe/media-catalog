@@ -190,6 +190,31 @@ class CatalogMcpTests(unittest.IsolatedAsyncioTestCase):
                     path_params={"item_id": 7}, files={"cover": local}))["ok"])
             self.assertEqual(len(self.requests), before)
 
+    async def test_declared_multipart_idempotency_key_is_forwarded_without_replacing_auth(self):
+        operation = self.document["paths"]["/api/items/{item_id}/covers"]["post"]
+        operation["parameters"] = [{"name": "Idempotency-Key", "in": "header", "required": True,
+                                    "schema": {"type": "string", "format": "uuid"}}]
+        key = "01234567-89ab-cdef-0123-456789abcdef"
+        with tempfile.TemporaryDirectory() as temporary:
+            file = Path(temporary) / "fixture.png"
+            file.write_bytes(b"synthetic-image")
+            for _ in range(2):
+                result = await self.adapter.call("upload_cover", read_only=False, path_params={"item_id": 7},
+                    files={"cover": str(file)}, idempotency_key=key)
+                self.assertTrue(result["ok"])
+                self.assertEqual(self.requests[-1].headers["Idempotency-Key"], key)
+                self.assertEqual(self.requests[-1].headers["Authorization"], "Bearer secret-session")
+            before = len(self.requests)
+            for bad in ("invalid", key + "\r\nAuthorization: other", {"key": key}):
+                result = await self.adapter.call("upload_cover", read_only=False, path_params={"item_id": 7},
+                                                 files={"cover": str(file)}, idempotency_key=bad)
+                self.assertFalse(result["ok"])
+            self.assertFalse((await self.adapter.call("update_item", read_only=False,
+                path_params={"item_id": 7}, body={"title": "fixture"}, idempotency_key=key))["ok"])
+            self.assertFalse((await self.adapter.call("get_item", read_only=True,
+                path_params={"item_id": 7}, idempotency_key=key))["ok"])
+            self.assertEqual(len(self.requests), before)
+
     async def test_cover_is_authenticated_and_restricted_to_catalog_media(self):
         self.response = httpx.Response(200, content=b"image", headers={"Content-Type": "image/png"})
         result = await self.adapter.cover("covers/image.png")
