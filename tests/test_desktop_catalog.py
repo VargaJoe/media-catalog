@@ -470,7 +470,11 @@ class CatalogFolderTests(unittest.TestCase):
             state = self.bridge.create_named_catalog("Family collection", str(parent))
         folder = parent / "Family collection"
         self.assertEqual(state["active"]["path"], str(folder))
-        self.assertEqual(set(state), {"version", "resume_on_start", "active", "history", "preferences", "connection"})
+        self.assertEqual(set(state), {"version", "resume_on_start", "active", "history", "preferences",
+                                      "connection", "order_key", "order"})
+        self.assertRegex(state["order_key"], r"^[0-9a-f]{64}$")
+        self.assertIsNone(state["order"])
+        self.bridge.save_catalog_order(state["order_key"], "title:desc")
         self.assertTrue((folder / "library.db").is_file())
         self.assertTrue((folder / "media").is_dir())
         self.bridge.close_catalog()
@@ -479,6 +483,12 @@ class CatalogFolderTests(unittest.TestCase):
         with patch.object(restarted._runtime, "start"):
             other = restarted.create_named_catalog("Second collection")
         self.assertEqual(other["active"]["path"], str(parent / "Second collection"))
+        self.assertNotEqual(other["order_key"], state["order_key"])
+        self.assertIsNone(other["order"])
+        restarted.close_catalog()
+        with patch.object(restarted._runtime, "start"):
+            reopened = restarted.open_catalog(state["active"])
+        self.assertEqual(reopened["order"], "title:desc")
 
     def test_named_default_folder_is_created_only_by_explicit_creation(self):
         parent = self.user / "Media Catalog"
