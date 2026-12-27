@@ -13,6 +13,7 @@
             this.transport = options.fetch || root.fetch.bind(root);
             this.token = null;
             this.info = null;
+            this.caller = null;
             this.authStatus = null;
             this.loginStatus = null;
             this.sessionStatus = null;
@@ -68,6 +69,7 @@
 
         clear() {
             this.generation++;
+            this.caller = null;
             this.authStatus = null;
             this.loginStatus = null;
             this.sessionStatus = null;
@@ -186,6 +188,7 @@
         async connect(password = '') {
             // An explicit reconnect supersedes unfinished work while retaining its session.
             const epoch = ++this.generation;
+            this.caller = null;
             this.authStatus = null;
             this.loginStatus = null;
             this.sessionStatus = null;
@@ -252,6 +255,9 @@
                         this.setState('authentication', 'Enter your owner password to connect.');
                         return false;
                     }
+                    const sessionBody = await session.json();
+                    if (!current()) return false;
+                    this.caller = sessionBody?.caller || null;
                     this.passwordAuthenticated = Boolean(password);
                 }
                 this.setState('ready', 'Connected');

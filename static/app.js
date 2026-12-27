@@ -54,6 +54,11 @@ class App {
         this.librarySort = 'recent';
         this.librarySortDirection = 'desc';
         this.libraryOwnedOnly = false;
+        this.gameStoreFilter = '';
+        this.gamePlatformFilter = '';
+        this.gameKindFilter = 'all';
+        this.gameLibrarySummaryState = 'idle';
+        this.gameLibrary = window.GameLibraryUI ? new window.GameLibraryUI(this, window.catalogClient) : null;
         this.librarySearchOpen = false;
         this.photoIntake = new CatalogPhotoIntake(this, window.catalogClient);
         this.photoReceipt = new CatalogPhotoReceipt(this, window.catalogClient);
@@ -114,6 +119,7 @@ class App {
         // Reconnecting must keep an uncertain photo save available for receipt
         // reconciliation rather than replacing its modal with a fresh library.
         if (page === this.currentPage && this.photoIntake?.active) return;
+        if (this.gameLibrary?.confirmLeave && !this.gameLibrary.confirmLeave()) return;
         if (document.getElementById('book-form-container')?.classList.contains('active')) {
             if (document.querySelector('#book-form-container form') && !window.confirm('Elveted az űrlap módosításait?')) {
                 window.history.replaceState(null, '', `#${this.currentPage}`);
@@ -122,6 +128,7 @@ class App {
             this.hideForm();
         }
         this.hideForm();
+        this.gameLibrary?.close();
         page = page === 'lists' ? 'collections' : page;
         page = ['home', 'library', 'people', 'import', 'settings', 'history', 'progress', 'collections'].includes(page) ? page : 'home';
         const renderRevision = this.renderRevision = (this.renderRevision || 0) + 1;
@@ -156,6 +163,20 @@ class App {
                 if (window.catalogClient?.state !== 'ready' || renderRevision !== this.renderRevision) return;
                 await this.loadBooks();
                 if (renderRevision !== this.renderRevision) return;
+                if (this.selectedBook) {
+                    const selected = this.books.find(item => item.id === this.selectedBook.id);
+                    if (selected) {
+                        selected.type_metadata = this.selectedBook.type_metadata;
+                        this.selectedBook = selected;
+                        this.updateDetailPanel(selected);
+                        await this.loadBookAuthors(selected.id);
+                        if (renderRevision !== this.renderRevision) return;
+                    } else {
+                        this.selectedBook = null;
+                        const detail = document.querySelector('.library-detail-panel');
+                        if (detail) { detail.innerHTML = ''; detail.classList.remove('open'); }
+                    }
+                }
                 this.syncLibraryPanels();
                 break;
             case 'people':
@@ -234,6 +255,7 @@ class App {
                             </div>
                             <div class="sidebar-section">
                                 <label class="library-owned-filter">Tulajdonlás<select id="library-ownership" onchange="app.setLibraryOwnership(this.value)">${[['all','Összes'],['owned','Saját példány'],['missing','Nincs meg']].map(([value,label])=>`<option value="${value}"${(this.libraryOwnership || (this.libraryOwnedOnly?'owned':'all'))===value?' selected':''}>${label}</option>`).join('')}</select></label>
+                                <div id="game-library-filters" class="game-library-filters" hidden></div>
                                 <h3>Kezdőbetű</h3>
                                 <div class="alpha-pagination">
                                   <button type="button" class="alpha-button ${this.libraryLetter === 'all' ? 'active' : ''}" onclick="app.filterByLetter('all')">Összes</button>
@@ -351,6 +373,7 @@ class App {
                         ${mainFields}
                         ${publicationFields ? `<h3>Edition / Release Details</h3>${publicationFields}` : ''}
                         ${this.renderTypeMetadataDetails(book.media_type, book.type_metadata || {})}
+                        ${this.gameLibrary?.panel(book) || ''}
                         ${this.renderPhotoReceiptControl(book)}
                         <section class="personal-item-entry"><h3>Saját történet és haladás</h3><button class="btn" onclick="app.personalItem(${Number(book.id)})">Előzmények, haladás és listák →</button></section>
                         <h3>Personal Information</h3>
@@ -636,12 +659,88 @@ class App {
             const books = await response.json();
             if (revision !== this.renderRevision || generation !== catalogClient.generation) return;
             this.books = books;
+            await this.refreshGameLibrary();
+            if (revision !== this.renderRevision || generation !== catalogClient.generation) return;
             this.displayBooks();
         } catch (error) {
             console.error('Error loading books:', error);
             const container = document.getElementById('books-list');
             if (container && revision === this.renderRevision) container.innerHTML = '<div class="empty-state" role="status"><h3>A katalógus nem tölthető be</h3><p>Az adatok lekérése sikertelen.</p><button class="btn" onclick="app.loadBooks()">Újrapróbálás</button></div>';
         }
+    }
+
+    async refreshGameLibrary() {
+        const books = this.books;
+        const revision = this.renderRevision;
+        const generation = catalogClient.generation;
+        const request = this.gameSummaryRequest = (this.gameSummaryRequest || 0) + 1;
+        const current = () => generation === catalogClient.generation && revision === this.renderRevision &&
+            request === this.gameSummaryRequest && books === this.books;
+        for (const book of books) delete book.game_summary;
+        if (!books.some(book => book.media_type === 'game')) {
+            this.gameLibrarySummaryState = 'idle';
+            this.syncGameLibraryFilters();
+            return true;
+        }
+        if (catalogClient.info?.game_library_ui !== 1) {
+            this.gameLibrarySummaryState = 'unsupported';
+            this.syncGameLibraryFilters();
+            return false;
+        }
+        this.gameLibrarySummaryState = 'loading';
+        this.syncGameLibraryFilters();
+        try {
+            const response = await catalogClient.fetch('/api/game-library/summary', {quiet: true, background: true});
+            if (!response.ok) throw new Error('Game summary unavailable');
+            const summary = await response.json();
+            if (!current()) return false;
+            if (!Array.isArray(summary.items)) throw new Error('Invalid game summary');
+            const byId = new Map(summary.items.map(item => [item.item_id, item]));
+            for (const book of books) if (book.media_type === 'game') book.game_summary = byId.get(book.id);
+            this.gameLibrarySummaryState = books.some(book => book.media_type === 'game' && !book.game_summary) ? 'error' : 'ready';
+        } catch (_) {
+            if (!current()) return false;
+            this.gameLibrarySummaryState = 'error';
+        }
+        this.syncGameLibraryFilters();
+        if (this.currentPage === 'library') this.displayBooks();
+        return this.gameLibrarySummaryState === 'ready';
+    }
+
+    syncGameLibraryFilters() {
+        const container = document.getElementById('game-library-filters');
+        if (!container) return;
+        const relevant = ['all', 'game'].includes(this.currentMediaTypeFilter) && this.books.some(book => book.media_type === 'game');
+        container.hidden = !relevant;
+        if (!relevant) return;
+        if (this.gameLibrarySummaryState !== 'ready') {
+            const messages = {
+                loading: 'Játékadatok betöltése…',
+                unsupported: 'A bolti és DLC-szűrőkhöz frissíteni kell a szervert.',
+                error: 'A bolti és DLC-szűrők adatai nem tölthetők be.'
+            };
+            container.innerHTML = `<p role="status">${messages[this.gameLibrarySummaryState] || 'Játékadatok betöltése…'}</p>${this.gameLibrarySummaryState === 'error' ? '<button type="button" class="btn" onclick="app.loadBooks()">Újrapróbálás</button>' : ''}`;
+            return;
+        }
+        const focusId = container.contains?.(document.activeElement) ? document.activeElement?.id : null;
+        const options = window.CatalogView.gameFilterOptions(this.books);
+        const choices = (values, selected, all) => [['', all], ...[...new Set([...values, ...(selected ? [selected] : [])])].map(value => [value, value])]
+            .map(([value, label]) => `<option value="${this.escapeHtml(value)}"${value === selected ? ' selected' : ''}>${this.escapeHtml(label)}</option>`).join('');
+        container.innerHTML = `<fieldset><legend>Játékok: bolt, platform és DLC</legend>
+            <label class="library-owned-filter">Bolt<select id="game-store-filter" onchange="app.setGameLibraryFilter('store',this.value)">${choices(options.stores, this.gameStoreFilter, 'Minden bolt')}</select></label>
+            <label class="library-owned-filter">Platform<select id="game-platform-filter" onchange="app.setGameLibraryFilter('platform',this.value)">${choices(options.platforms, this.gamePlatformFilter, 'Minden platform')}</select></label>
+            <label class="library-owned-filter">Játék / DLC<select id="game-kind-filter" onchange="app.setGameLibraryFilter('kind',this.value)">${[['all','Minden játék és DLC'],['base','Alapjátékok'],['dlc','Minden DLC'],['linked','Alapjátékhoz kapcsolt DLC'],['unlinked','Még nem kapcsolt DLC']].map(([value, label]) => `<option value="${value}"${value === this.gameKindFilter ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
+            <p class="help-text">A bolt és a platform ugyanarra a birtoklásra vonatkozik.</p>
+        </fieldset>`;
+        if (focusId) document.getElementById(focusId)?.focus();
+    }
+
+    setGameLibraryFilter(field, value) {
+        const names = {store: 'gameStoreFilter', platform: 'gamePlatformFilter', kind: 'gameKindFilter'};
+        if (!names[field] || this.gameLibrarySummaryState !== 'ready') return;
+        if (field === 'kind' && !['all', 'base', 'dlc', 'linked', 'unlinked'].includes(value)) return;
+        this[names[field]] = String(value);
+        this.displayBooks();
     }
 
     displayBooks() {
@@ -656,8 +755,14 @@ class App {
         const displayedBooks = window.CatalogView.select(this.books, {
             mediaType: this.currentMediaTypeFilter, query: this.libraryQuery,
             letter: this.libraryLetter, owned: this.libraryOwnedOnly, ownership: this.libraryOwnership, sort: this.librarySort,
-            direction: this.librarySortDirection
+            direction: this.librarySortDirection,
+            ...(this.gameLibrarySummaryState === 'ready' && ['all', 'game'].includes(this.currentMediaTypeFilter)
+                ? {gameStore: this.gameStoreFilter, gamePlatform: this.gamePlatformFilter, gameKind: this.gameKindFilter} : {})
         });
+        const filterDot = document.querySelector('.library-filter-dot');
+        if (filterDot) filterDot.hidden = !(this.currentMediaTypeFilter !== 'all' || this.libraryQuery ||
+            this.libraryLetter !== 'all' || this.libraryOwnedOnly || (this.libraryOwnership && this.libraryOwnership !== 'all') ||
+            (this.gameLibrarySummaryState === 'ready' && (this.gameStoreFilter || this.gamePlatformFilter || this.gameKindFilter !== 'all')));
 
         const itemCount = document.getElementById('library-item-count');
         if (itemCount) {
@@ -684,6 +789,7 @@ class App {
                 </div>
                 <div class="book-info">
                     <span class="media-type-badge">${this.getMediaTypeLabel(book.media_type)}</span>
+                    ${this.gameLibrary?.card(book) || ''}
                     <h3 class="book-title">${this.escapeHtml(book.title)}</h3>
                     ${book.subtitle ? `<p class="book-subtitle">${this.escapeHtml(book.subtitle)}</p>` : ''}
                     ${book.authors ? `<p class="book-authors">${this.escapeHtml(book.authors)}</p>` : ''}
@@ -698,6 +804,7 @@ class App {
     }
 
     async viewBook(bookId) {
+        if (this.gameLibrary?.confirmLeave && !this.gameLibrary.confirmLeave()) return;
         const revision = this.renderRevision;
         const generation = catalogClient.generation;
         const selection = this.bookSelection = (this.bookSelection || 0) + 1;
@@ -733,6 +840,7 @@ class App {
                 <button type="button" class="mobile-panel-back" onclick="app.backToLibrary()">← Katalógus</button>
                 <h2>Elem adatai</h2>
             </div>${this.renderDetailPanel(book)}`;
+            if (book.media_type === 'game') this.gameLibrary?.open(book);
 
             // Add open class to show the panel with slide animation
             detailPanel.classList.add('open');
@@ -743,8 +851,10 @@ class App {
     }
 
     backToLibrary() {
+        if (this.gameLibrary?.confirmLeave && !this.gameLibrary.confirmLeave()) return false;
         if (this.isMobileTimeline() && this.editingBookId !== null
-            && !window.confirm('Elveted a módosításokat és visszatérsz a katalógushoz?')) return;
+            && !window.confirm('Elveted a módosításokat és visszatérsz a katalógushoz?')) return false;
+        this.gameLibrary?.close();
         if (this.photoReceipt?.active) this.hideForm();
         this.selectedBook = null;
         this.editingBookId = null;
@@ -755,9 +865,12 @@ class App {
             detailPanel.classList.remove('open');
         }
         this.syncLibraryPanels();
+        return true;
     }
 
     async startEditItem(itemId) {
+        if (this.gameLibrary?.confirmLeave && !this.gameLibrary.confirmLeave()) return;
+        this.gameLibrary?.close();
         const item = this.books.find(candidate => candidate.id === itemId);
         if (!item) return;
 
@@ -4712,6 +4825,7 @@ class App {
                 button.textContent.trim() === (mediaType === 'all' ? 'Összes' : this.getMediaTypeLabel(mediaType))
             );
         });
+        this.syncGameLibraryFilters();
         this.displayBooks();
         if (this.isMobileTimeline() && this.isLibrarySidebarOpen) this.toggleLibrarySidebar();
     }
@@ -4859,6 +4973,10 @@ class App {
         this.currentMediaTypeFilter = 'all';
         this.libraryOwnedOnly = false;
         this.libraryOwnership = 'all';
+        this.gameStoreFilter = '';
+        this.gamePlatformFilter = '';
+        this.gameKindFilter = 'all';
+        this.syncGameLibraryFilters();
         const ownership = document.getElementById('library-ownership'); if (ownership) ownership.value = 'all';
         const field = document.getElementById('library-search'); if (field) field.value = '';
         document.querySelectorAll('.media-filter-button').forEach(button => button.classList.toggle('active', button.textContent.trim() === 'Összes'));

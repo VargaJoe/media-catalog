@@ -329,7 +329,7 @@
     };
     const originalClose=App.prototype.backToLibrary;
     App.prototype.backToLibrary=function() {
-        const destination=this.catalogReturn; originalClose.call(this);
+        const destination=this.catalogReturn; const closed=originalClose.call(this); if(closed===false)return false;
         if(destination && this.editingBookId===null){this.catalogReturn=null;this.selectedPersonId=destination.person;this.render(destination.page);}
     };
     const originalVisibility=App.prototype.setCatalogVisible;
@@ -337,6 +337,8 @@
         const restoring=visible && this.catalogVisible===false;
         this.catalogVisible=visible;
         if(!visible){
+            this.gameLibrary?.reset();this.gameSummaryRequest=(this.gameSummaryRequest||0)+1;this.gameLibrarySummaryState='idle';
+            this.gameStoreFilter='';this.gamePlatformFilter='';this.gameKindFilter='all';
             this.renderRevision=(this.renderRevision||0)+1;this.people=[];this.books=[];this.selectedBook=null;this.selectedPersonId=null;this.personSelection=(this.personSelection||0)+1;this.hidePersonForm(true);
             for(const id of ['overview-content','people-list','person-detail','books-list']) {const element=document.getElementById(id);if(element)element.innerHTML=message('Kapcsolódás után az adatok újratöltődnek…');}
             const count=document.getElementById('library-item-count');if(count)count.textContent='…';

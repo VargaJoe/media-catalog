@@ -222,6 +222,19 @@ function native(fetch) {
     return client;
 }
 
+test('authenticated caller permissions remain in memory and clear on catalog changes', async () => {
+    const caller = {type:'agent',id:'synthetic-reader',permissions:{game:['read']}};
+    const client = native(async url => json(url.endsWith('/api/server-info') ? info() : {authenticated:true,caller}));
+    assert.equal(await client.connect(), true);
+    assert.deepEqual(client.caller, caller);
+    client.setServer('https://another.example.test');
+    assert.equal(client.caller, null);
+    client.info = info({auth_required:false});
+    client.transport = async () => json(info({auth_required:false}));
+    assert.equal(await client.connect(), true);
+    assert.equal(client.caller, null);
+});
+
 test('explicit private local connection needs no remote owner configuration and survives source errors', async () => {
     const calls = [];
     const client = new CatalogClient({ native: true, fetch: async (url, options) => {

@@ -23,6 +23,7 @@ ACTIONS = ("read", "create", "update", "delete")
 READ_ROUTES = tuple(re.compile(pattern + r"\Z") for pattern in (
     r"/api/(?:server-info|auth/session|catalog-page|items|items/search|enrichment-fields)",
     r"/api/items/by-source",
+    r"/api/game-library/summary",
     r"/api/items/[0-9]+(?:/(?:metadata|origins|people|game|ownerships|source-identities))?",
     r"/api/items/[0-9]+/covers(?:/[A-Za-z0-9-]+/content)?",
     r"/api/people(?:/search|/[0-9]+(?:/items)?)?",

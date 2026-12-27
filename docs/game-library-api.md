@@ -5,6 +5,10 @@ ownerships per game/edition, linked DLC and durable external source identities.
 OpenAPI describes the new request/response models. The existing independent
 `game` permissions (`read`, `create`, `update`, `delete`) apply.
 
+The [shared game interface](game-library-ui.md) displays and edits these records
+in the browser and native clients. `game_library_ui: 1` adds the bulk
+`GET /api/game-library/summary` read for cards and paired store/platform filters.
+
 ## Atomic creation and exact lookup
 
 Use the normal `POST /api/items` endpoint:

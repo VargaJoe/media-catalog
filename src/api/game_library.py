@@ -5,13 +5,32 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from pydantic import BaseModel
 
 from api.agent_auth import agent_identity, require_agent_media_type
-from domain.game_library import (GameConflict, GameDetails, GameGone, GameOwnership,
+from domain.game_library import (GameConflict, GameContract, GameDetails, GameGone, GameOwnership,
                                  GameOwnershipUpdate, OwnershipKey, SourceIdentity)
 from domain.models import MediaItem
 
 
 class OwnershipReceipt(BaseModel):
     key: OwnershipKey
+
+
+class GameOwnershipSummary(GameContract):
+    """Card and filter fields without source evidence or purchase details."""
+    key: OwnershipKey
+    store: str | None
+    platform: str | None
+
+
+class GameSummaryItem(GameContract):
+    item_id: int
+    is_dlc: bool
+    base_game_id: int | None
+    base_game_title: str | None
+    ownerships: list[GameOwnershipSummary]
+
+
+class GameLibrarySummary(GameContract):
+    items: list[GameSummaryItem]
 
 
 def game_operation(operation, *args, **kwargs):
@@ -36,6 +55,11 @@ def game_permissions(request, action):
 
 def create_game_library_router(get_repository):
     router = APIRouter(tags=["Game library"])
+
+    @router.get("/api/game-library/summary", response_model=GameLibrarySummary)
+    def summary(request: Request, repo=Depends(get_repository)):
+        return game_operation(repo.game_library_summary,
+                              allowed_media_types=game_permissions(request, "read"))
 
     @router.get("/api/items/by-source", response_model=MediaItem)
     def lookup(namespace: str, key: str, request: Request, repo=Depends(get_repository)):
