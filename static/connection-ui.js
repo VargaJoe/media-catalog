@@ -196,7 +196,7 @@
                     editing = null;
                     if (android && !remembered.blocked) clearManual(client.base);
                     remember.checked = false;
-                    if (wasLaunched && window.app) window.app.handleRouteChange();
+                    if (wasLaunched && window.app && !document.getElementById('edit-item-form')) window.app.handleRouteChange();
                 }
             } catch (error) {
                 if (revision === uiRevision) client.setState('configuration', error.message || 'Unable to save the server address.');

@@ -18,9 +18,9 @@ function fixture() {
     const storage = new Map();
     const context = vm.createContext({
         URL, TextEncoder, console, catalogClient, AbortController, crypto: require('node:crypto').webcrypto,
-        window: { crypto: require('node:crypto').webcrypto, catalogClient, localStorage: {getItem(key) {return storage.get(key) || null;},setItem(key,value) {storage.set(key,value);},removeItem(key) {storage.delete(key);}}, CatalogView: require('../static/catalog-view.js'), location: { hash: '#home', origin: 'http://fixture.test' }, history: { pushState() {} } },
+        window: { ItemDetails: require('../static/item-details.js'), CoverViewer: require('../static/cover-viewer.js'), crypto: require('node:crypto').webcrypto, catalogClient, localStorage: {getItem(key) {return storage.get(key) || null;},setItem(key,value) {storage.set(key,value);},removeItem(key) {storage.delete(key);}}, CatalogView: require('../static/catalog-view.js'), location: { hash: '#home', origin: 'http://fixture.test' }, history: { pushState() {} } },
         document: { body: {classList: {remove() {}}}, addEventListener() {}, removeEventListener() {}, getElementById: element, querySelectorAll: () => [], querySelector: () => null },
-        layoutManager: { getCurrentLayout: () => 'grid' },
+        layoutManager: { getCurrentLayout: () => 'detailed-v1' },
         FormData: class { constructor() {this.entries=[];} append(name,value) {this.entries.push([name,value]);} },
         XMLHttpRequest: class {
             constructor() {
@@ -91,7 +91,7 @@ test('physical volumes show friendly part, set ISBN and safe source covers witho
     const html = app.renderDetailPanel(book);
     assert.match(html, /Fizikai kötet:<\/strong> 1\/2/);
     assert.match(html, /Készlet ISBN:<\/strong> 978-0-00-000000-2/);
-    assert.match(html, /Edition:<\/strong> Synthetic edition/);
+    assert.match(html, /Kiadás<\/dt><dd>Synthetic edition/);
     assert.equal((html.match(/data-catalog-media="covers\/source-set.jpg"/g) || []).length, 1);
     assert.match(html, /data-catalog-media="covers\/second cover.png"/);
     assert.match(html, /Az eredeti készlet borítói/);

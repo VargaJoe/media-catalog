@@ -140,7 +140,7 @@
             if (android && active?.mode === 'local' && bridge.recover_catalog && client.state === 'unavailable') {
                 await apply(await bridge.recover_catalog());
             } else if (active) await connect();
-            if (client.state === 'ready' && launched && root.app) root.app.handleRouteChange();
+            if (client.state === 'ready' && launched && root.app && !document.getElementById('edit-item-form')) root.app.handleRouteChange();
         }
 
         async function apply(value) {

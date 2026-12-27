@@ -103,6 +103,47 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
         assert.equal((await read('/api/people')).length, 1);
         mark('existing UI saves a book; real API saves all six media types and people');
 
+        if (process.argv.includes('--item-details-only')) {
+            const book = (await read('/api/items')).find(item => item.media_type === 'book');
+            await page.evaluate(async id => {
+                for (const name of ['one.png','two.png']) {
+                    const canvas = document.createElement('canvas');
+                    const context = canvas.getContext('2d');
+                    context.fillStyle = name === 'one.png' ? 'green' : 'blue';
+                    context.fillRect(0,0,canvas.width,canvas.height);
+                    const body = new FormData();
+                    body.append('cover',await new Promise(resolve => canvas.toBlob(resolve)),name);
+                    const response = await catalogClient.fetch('/api/items/'+id+'/covers',{method:'POST',body});
+                    if (!response.ok) throw new Error('Fixture upload failed');
+                }
+                await app.render('library');
+            },book.id);
+            await page.locator('.book-card').filter({hasText:book.title}).click();
+            await page.locator('.sheet-open').click();
+            await page.locator('.item-sheet .cover-trigger').click();
+            await page.locator('#cover-viewer img[data-media-ready]').waitFor();
+            await page.keyboard.press('ArrowRight');
+            await page.locator('#cover-viewer img[data-media-ready]').waitFor();
+            assert.equal(await page.textContent('.cover-position'),'2 / 2');
+            await page.keyboard.press('Escape');
+            await page.locator('.sheet-edit').click();
+            await page.locator('#edit-item-form input[name=title]').fill('Native updated title');
+            await page.locator('[data-edit-save]').click();
+            await page.locator('#edit-item-form').waitFor({state:'detached'});
+            const updated = await read('/api/items/'+book.id);
+            assert.equal(updated.title,'Native updated title');
+            assert.equal(JSON.parse(updated.covers).length,2);
+            await page.evaluate(() => app.render('settings'));
+            await page.locator('#catalog-resume').check();
+            await page.waitForFunction(() => !document.getElementById('catalog-resume').disabled);
+            await exit(); await launch(); await ready();
+            assert.deepEqual(await read('/api/items/'+book.id),updated);
+            assert.deepEqual(errors,[]);
+            mark('quick view, sheet, gallery and edit preserve both covers across restart');
+            await exit();
+            return;
+        }
+
         for (const skin of ['comfortable-v1','dense-v1','detailed-v1','timeline-v1']) {
             await page.evaluate(skin => layoutManager.loadLayout(skin), skin);
             await page.waitForFunction(() => document.getElementById('layout-stylesheet').sheet);

@@ -339,7 +339,7 @@ const bookXml = rows => '<bookinfo><booklist>' + rows.map(row => `<book><index>$
                 await navigate('home'); await page.locator('.recent-item').first().click();
                 await page.waitForFunction(() => document.querySelector('.library-detail-panel .mobile-panel-back')?.textContent === '← Áttekintés');
                 const item = await page.evaluate(() => ({ id: app.selectedBook.id, title: app.selectedBook.title }));
-                await page.locator('.library-detail-panel .btn-primary').click(); await page.locator('#edit-item-form').waitFor();
+                await page.locator('.sheet-open').click(); await page.locator('.sheet-edit').click(); await page.locator('#edit-item-form').waitFor();
                 await page.locator('#edit-item-form input[name="title"]').fill('Kitalált elvethető áttekintési módosítás');
                 dialogDecision = 'dismiss';
                 try {
@@ -366,7 +366,7 @@ const bookXml = rows => '<bookinfo><booklist>' + rows.map(row => `<book><index>$
                 assert.deepEqual(await values('.person-linked-item small'), ['Szerző', 'Színész · Kitalált szereplő']);
                 await page.locator('.person-linked-item').first().click(); await page.locator('.library-detail-panel').waitFor({ state: 'visible' });
                 await page.waitForFunction(() => document.querySelector('.library-detail-panel .mobile-panel-back')?.textContent === '← Személyek');
-                await page.locator('.library-detail-panel .btn-primary').click(); await page.locator('#edit-item-form').waitFor();
+                await page.locator('.sheet-open').click(); await page.locator('.sheet-edit').click(); await page.locator('#edit-item-form').waitFor();
                 await page.locator('#edit-item-form input[name="title"]').fill('Kitalált elvethető személytétel-módosítás');
                 dialogDecision = 'dismiss';
                 try {
@@ -498,7 +498,9 @@ const bookXml = rows => '<bookinfo><booklist>' + rows.map(row => `<book><index>$
                 assert.deepEqual((await values('.overview-metrics strong')).map(Number), [10, 6, 4]);
                 await page.locator('.recent-item').filter({ hasText: saved.title }).click();
                 await page.waitForFunction(() => document.querySelector('.library-detail-panel .mobile-panel-back')?.textContent === '← Áttekintés');
-                await page.locator('.library-detail-panel .btn-danger').click(); await page.locator('.library-detail-panel').waitFor({ state: 'hidden' });
+                await page.locator('.sheet-open').click();
+                await page.locator('[aria-controls="sheet-actions"]').click();
+                await page.locator('#sheet-actions button').click(); await page.locator('.library-detail-panel').waitFor({ state: 'hidden' });
                 assert.equal((await apiCall('/api/items')).some(item => item.id === saved.id), false);
                 await navigate('home'); assert.deepEqual((await values('.overview-metrics strong')).map(Number), [9, 6, 3]);
             });

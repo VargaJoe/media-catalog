@@ -221,6 +221,8 @@ def install_owner_auth(app: FastAPI, auth: OwnerAuth, *, agent_auth: AgentAuth |
             info["personal_tracking"] = app.state.personal_tracking
         if getattr(app.state, "scoped_covers", False):
             info["scoped_covers"] = app.state.scoped_covers
+        if getattr(app.state, "cover_list_guard", False):
+            info["cover_list_guard"] = app.state.cover_list_guard
         return info
 
     @app.post("/api/auth/login")
