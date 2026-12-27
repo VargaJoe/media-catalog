@@ -477,3 +477,33 @@ test('unconfirmed selected-cover processing after a server change remains uncert
     assert.equal(app.clz.stage,'uncertain');assert.equal(app.clz.preview,null);assert.match(app.clz.error,/már menthetett/);
     const previous=context.lastUpload;await app.startImport();assert.equal(context.lastUpload,previous);
 });
+
+test('catalog ordering is isolated by durable identity and stale feedback cannot replace a later choice',async()=>{
+    const {app,context,catalogClient}=fixture();
+    const first='local:android:12345678-1234-4234-8234-123456789012';
+    app.displayBooks=()=>{};
+    catalogClient.catalogIdentity=first;
+    app.restoreLibraryOrder();
+    await app.setLibrarySort('title:desc');
+    catalogClient.catalogIdentity='https://catalog.example.test';
+    app.restoreLibraryOrder();
+    assert.equal(app.libraryOrder.value,'recent:desc');
+    await app.setLibrarySort('author:asc');
+    catalogClient.catalogIdentity=first;
+    app.restoreLibraryOrder();
+    assert.equal(app.libraryOrder.value,'title:desc');
+    let reject;
+    const pending=new Promise((_,fail)=>{reject=fail;});
+    let saves=0;
+    context.window.catalogLifecycle={ordering:{save:()=>++saves===1?pending:Promise.resolve()}};
+    const stale=app.setLibrarySort('year:asc');
+    await app.setLibrarySort('year:desc');
+    await app.setLibrarySort('year:asc');
+    reject(new Error('Delayed failure'));
+    await stale;
+    assert.equal(app.orderSaveFailed,false);
+    context.window.catalogLifecycle.ordering.save=async()=>{throw new Error('Storage unavailable');};
+    await app.setLibrarySort('acquired:asc');
+    assert.equal(app.orderSaveFailed,true);
+    assert.equal(app.libraryOrder.value,'acquired:asc');
+});

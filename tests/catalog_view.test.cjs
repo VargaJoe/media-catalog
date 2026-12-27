@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {select,fields,defaultDirection,directionLabel}=require('../static/catalog-view.js');
+const {select,orders,pageOf,fields,defaultDirection,directionLabel}=require('../static/catalog-view.js');
 const items=[
  {id:1,title:'Árvíztűrő tükörfúrógép',authors:'Glen Cook',media_type:'book',isbn:'978-963-415-793-9',publisher:'Kiadó',pages:0,publication_year:2000,collection_status:true,date_added:'2025-01-01'},
  {id:2,title:'Alma',authors:'Más szerző',media_type:'book',publication_year:2021,collection_status:false,date_added:'2026-01-01'},
@@ -32,7 +32,7 @@ test('sorting uses added date/id tie break and never mutates the source array',(
  assert.deepEqual(items.map(x=>x.id),[1,2,3]);
 });
 
-test('each stable sort identifier can reverse its entire deterministic order without mutation',()=>{
+test('each sort reverses known values deterministically and keeps missing values last',()=>{
  const tied = Object.freeze([...items,
   Object.freeze({id:4,title:'Alma',authors:'Más szerző',publication_year:2021,date_added:'2026-01-01'}),
   Object.freeze({id:5,title:'Alma',authors:'Más szerző',publication_year:2021,date_added:'2026-01-01'}),
@@ -43,7 +43,13 @@ test('each stable sort identifier can reverse its entire deterministic order wit
   const direction = defaultDirection(sort);
   const forward = select(tied,{sort,direction}).map(item=>item.id);
   const reverse = select(tied,{sort,direction:direction === 'asc' ? 'desc' : 'asc'}).map(item=>item.id);
-  assert.deepEqual(reverse,[...forward].reverse(),sort);
+  const expected = [...forward];
+  if (sort === 'title') expected.reverse();
+  else {
+   assert.equal(expected.pop(),6);
+   expected.reverse().push(6);
+  }
+  assert.deepEqual(reverse,expected,sort);
   assert.deepEqual(select([...tied].reverse(),{sort,direction}).map(item=>item.id),forward,`${sort} stable ties`);
   assert.deepEqual(select(tied,{sort}).map(item=>item.id),forward,`${sort} legacy default`);
  }
@@ -56,12 +62,12 @@ test('sort direction labels describe the current order for each criterion',()=>{
  assert.equal(defaultDirection('title'),'asc');
  assert.equal(defaultDirection('author'),'asc');
  assert.equal(defaultDirection('year'),'desc');
- assert.equal(directionLabel('recent','desc'),'Újak elöl');
- assert.equal(directionLabel('recent','asc'),'Régiek elöl');
+ assert.equal(directionLabel('recent','desc'),'újabb elöl');
+ assert.equal(directionLabel('recent','asc'),'régebbi elöl');
  assert.equal(directionLabel('title','asc'),'A–Z');
  assert.equal(directionLabel('author','desc'),'Z–A');
- assert.equal(directionLabel('year','asc'),'Növekvő');
- assert.equal(directionLabel('year','desc'),'Csökkenő');
+ assert.equal(directionLabel('year','asc'),'növekvő');
+ assert.equal(directionLabel('year','desc'),'csökkenő');
 });
 test('detailed fields retain known zero values and never invent absent metadata',()=>{
  assert.deepEqual(fields(items[0]),[['Kiadó','Kiadó'],['ISBN','978-963-415-793-9'],['Oldalszám',0]]);
@@ -105,4 +111,35 @@ test('game filter options include only active structured summaries and preserve 
  assert.equal(choices.platforms.length,2);
  assert.deepEqual(select(fixture,{gameStore:'T%_'}),[fixture[0]]);
  assert.deepEqual(select(fixture,{gameStore:'T.*'}),[]);
+});
+
+test('all seven criteria expose explicit directions, with date precision and malformed values handled',()=>{
+ assert.equal(new Set(orders.map(option=>option.value)).size,14);
+ for(const [sort,field] of Object.entries({original:'original_publish_date',recent:'date_added',modified:'last_modified',acquired:'acquisition_date'})) {
+  const values=['2024-02-29','2023-02-29','1990','2001-02','unknown',null,'2001-01-30'];
+  const list=values.map((value,id)=>({id,[field]:value,title:'Same'}));
+  for (const direction of ['asc','desc']) {
+   const ids=select(list,{sort,direction}).map(row=>row.id);
+   assert.deepEqual(ids.slice(0,4),direction==='asc'?[2,6,3,0]:[0,3,6,2]);
+   assert.deepEqual(ids.slice(4).sort(),[1,4,5]);
+  }
+ }
+});
+test('linked names take precedence while both sources remain searchable',()=>{
+ const list=[{id:1,authors:'Zed',creator:'Ágnes'},{id:2,authors:'Bea'},{id:3,authors:'  '}];
+ assert.deepEqual(select(list,{sort:'author'}).map(x=>x.id),[1,2,3]);
+ assert.deepEqual(select(list,{sort:'author',direction:'desc'}).map(x=>x.id),[2,1,3]);
+ assert.deepEqual(select(list,{query:'agnes zed'}).map(x=>x.id),[1]);
+});
+test('filter and order a large collection before slicing pages, including ties and shrinkage',()=>{
+ const list=Array.from({length:10000},(_,i)=>({id:i,title:'Volume '+(i%241),media_type:i%2?'book':'movie',publication_year:1990+i%20}));
+ const result=select(list,{mediaType:'book',query:'volume',sort:'title'});
+ assert.equal(result.length,5000);
+ const pages=Array.from({length:50},(_,i)=>pageOf(result,i+1));
+ assert.equal(pages[49].pages,50);
+ assert.deepEqual(pages.flatMap(page=>page.items),result);
+ assert.equal(new Set(result.map(item=>item.id)).size,5000);
+ assert.equal(result.at(-1).title,'Volume 240');
+ assert.equal(pageOf(result.slice(0,101),50).current,2);
+ assert.equal(pageOf([],50).current,1);
 });

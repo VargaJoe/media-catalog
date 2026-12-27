@@ -135,6 +135,7 @@ app.state.cover_list_guard = 1
 from api.tracking import create_tracking_router
 app.include_router(create_tracking_router(get_item_repository))
 app.state.personal_tracking = 1
+app.state.creator_summary = 1
 
 def get_person_repository() -> PersonRepository:
     with repository_init_lock:
@@ -376,6 +377,22 @@ def get_items(
 def search_items(query: str, repo: ItemRepository = Depends(get_item_repository), request: Request = None):
     """Search items."""
     return filter_agent_items(request, repo.search(query))
+
+
+class CreatorLabel(BaseModel):
+    item_id: int
+    creator: str
+
+
+class CreatorSummary(BaseModel):
+    items: List[CreatorLabel]
+
+
+@app.get("/api/items/creator-summary", response_model=CreatorSummary)
+def get_creator_summary(repo: ItemRepository = Depends(get_item_repository)):
+    """Return creator labels for catalog ordering across media types."""
+    return {"items": [{"item_id": item_id, "creator": creator}
+                      for item_id, creator in repo.get_creator_summary().items()]}
 
 
 @app.get("/api/items/{item_id}", response_model=MediaItem)

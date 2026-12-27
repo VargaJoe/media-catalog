@@ -191,6 +191,7 @@
 
         async function close() {
             if (!root.catalogCanLeave()) return;
+            await ordering?.flush();
             // Abort reads, uploads, image jobs and authentication before stopping
             // the process. A reload discards all App controllers and late callbacks.
             client.clear();
@@ -208,6 +209,7 @@
         }));
         $('catalog-close').addEventListener('click', () => operation(close));
         $('catalog-exit').addEventListener('click', () => operation(async () => {
+            await ordering?.flush();
             if (!android || root.catalogCanLeave()) await bridge.exit_app();
         }));
         $('catalog-resume').addEventListener('change', event => {
@@ -235,6 +237,7 @@
                     if (!root.catalogCanLeave()) return;
                     nativeSelectionBusy = true; update();
                     try {
+                        await ordering?.flush();
                         client.clear();
                         await bridge.close_catalog();
                         if (!current()) return;
@@ -264,6 +267,7 @@
         }));
         const signOut = () => operation(async () => {
             if (!root.catalogCanLeave()) return;
+            await ordering?.flush();
             if (remembered) {
                 signingOut = true; markManual(); logoutMarker(true);
                 if (!await remembered.forget()) {
@@ -336,11 +340,27 @@
         };
         root.addEventListener('catalog-layout-change', saveDisplay);
         $('appearance-selector').addEventListener('change', saveDisplay);
-        root.catalogLifecycle = { close: () => operation(close), bridge };
+        let orderWrites = Promise.resolve();
+        const ordering = !android && bridge.save_catalog_order ? {
+            read: () => session?.order,
+            flush: () => orderWrites,
+            save(value) {
+                const current = session;
+                const key = current.order_key;
+                const write = orderWrites.then(async () => {
+                    await bridge.save_catalog_order(key, value);
+                    current.order = value;
+                });
+                orderWrites = write.catch(() => {});
+                return write;
+            }
+        } : null;
+        root.catalogLifecycle = { close: () => operation(close), bridge, ordering };
         const cancel = async () => {
             if (nativeSelectionBusy || (busy && !active)) return;
             if (!root.catalogCanLeave()) return;
             operationRevision++; busy = false;
+            await ordering?.flush();
             remembered?.cancel('');
             client.clear();
             if (active) {

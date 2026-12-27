@@ -4,7 +4,7 @@
 // Every record and media file belongs to the disposable real API fixture.
 // Only Android remote-selection persistence is injected; HTTP/auth stays real.
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const http = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -45,7 +45,7 @@ const samples = [
 ];
 
 (async () => {
-    let backend, assets, browser, page;
+    let backend, assets, browserServer, browser, page;
     const failures = [];
     const pageErrors = [];
     const results = [];
@@ -216,8 +216,9 @@ const samples = [
         });
         await new Promise(resolve => assets.listen(0, '127.0.0.1', resolve));
         ui = `http://127.0.0.1:${assets.address().port}`;
-        browser = await chromium.launch({ headless: true, args: ['--disable-gpu'],
+        browserServer = await chromium.launchServer({ headless: true, args: ['--disable-gpu'],
             executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe' });
+        browser = await chromium.connect(browserServer.wsEndpoint());
         const context = await browser.newContext({ viewport: viewports[1], colorScheme: 'light' });
         await installRemoteSelectionNative(context);
         page = await context.newPage();
@@ -278,7 +279,7 @@ const samples = [
                     if (isMobile(viewport)) {
                         assert.equal(await page.locator('.library-mobile-actions').isVisible(), true);
                         assert.ok((await bounds('.book-card:first-child')).top < 200, 'Compact chrome must put a real item above 200px');
-                        await controls44('.library-mobile-actions button, #catalog-menu-toggle, #library-sort, #library-sort-direction, .book-card');
+                        await controls44('.library-mobile-actions button, #catalog-menu-toggle, #library-sort, .book-card');
                         await page.locator('.library-content').evaluate(element => { element.scrollTop = element.scrollHeight; });
                         const last = await bounds('.book-card:last-child');
                         const footer = await bounds('.library-mobile-actions');
@@ -311,36 +312,31 @@ const samples = [
                         author: [...records].sort((a, b) => String(a.authors || '').localeCompare(String(b.authors || ''), 'hu') || titleCompare(a, b)),
                         year: [...records].sort((a, b) => (b.publication_year || 0) - (a.publication_year || 0) || titleCompare(a, b)),
                     };
-                    const direction = page.locator('#library-sort-direction');
-                    await controls44('#library-sort, #library-sort-direction');
+                    const control = page.getByRole('combobox', {name:'Rendezés', exact:true});
+                    await controls44('#library-sort');
                     const sortControlsFit = async () => {
                         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-                        for (const selector of ['#library-sort', '#library-sort-direction']) {
-                            const control = await bounds(selector);
-                            assert.ok(control.left >= 0 && control.right <= viewport.width + 1 && control.top >= 0 && control.bottom <= viewport.height,
-                                `${selector} must remain inside the viewport for both directions`);
-                        }
+                        const box = await bounds('#library-sort');
+                        assert.ok(box.left >= 0 && box.right <= viewport.width + 1 && box.top >= 0 && box.bottom <= viewport.height);
+                        const label = await control.locator('option:checked').textContent();
+                        assert.match(label, /.+ · (A–Z|Z–A|újabb elöl|régebbi elöl|növekvő|csökkenő)$/);
                     };
                     const originalOrder = await page.evaluate(() => app.books.map(item => item.id));
                     for (const sort of ['recent', 'title', 'author', 'year']) {
-                        await page.locator('#library-sort').selectOption(sort);
-                        const defaultDirection = ['title', 'author'].includes(sort) ? 'asc' : 'desc';
-                        assert.equal(await direction.getAttribute('data-direction'), defaultDirection);
-                        assert.equal(await direction.getAttribute('aria-pressed'), String(defaultDirection === 'desc'));
-                        assert.deepEqual(await cardTitles(), expected[sort].map(item => item.title), `${sort} default order`);
+                        const first = ['title', 'author'].includes(sort) ? 'asc' : 'desc';
+                        await control.selectOption(sort + ':' + first);
+                        assert.deepEqual(await cardTitles(), expected[sort].map(item => item.title), sort + ' default order');
                         await sortControlsFit();
-                        await direction.focus();
-                        await page.keyboard.press('Space');
-                        assert.equal(await direction.getAttribute('data-direction'), defaultDirection === 'asc' ? 'desc' : 'asc');
-                        assert.equal(await direction.getAttribute('aria-pressed'), String(defaultDirection !== 'desc'));
-                        assert.match(await direction.getAttribute('aria-label'), /^Rendezési irány: .+\. Váltás: .+\.$/);
-                        assert.deepEqual(await cardTitles(), [...expected[sort]].reverse().map(item => item.title), `${sort} reversed order with ties`);
+                        await control.focus();
+                        await page.keyboard.press('ArrowDown');
+                        assert.equal(await control.inputValue(), sort + (first === 'asc' ? ':desc' : ':asc'));
+                        assert.deepEqual(await cardTitles(), [...expected[sort]].reverse().map(item => item.title), sort + ' reversed order with ties');
                         await sortControlsFit();
-                        await page.keyboard.press('Enter');
-                        assert.deepEqual(await cardTitles(), expected[sort].map(item => item.title), `${sort} restored order`);
+                        await page.keyboard.press('ArrowUp');
+                        assert.deepEqual(await cardTitles(), expected[sort].map(item => item.title), sort + ' restored order');
                     }
                     assert.deepEqual(await page.evaluate(() => app.books.map(item => item.id)), originalOrder, 'Sorting must preserve loaded API order');
-                    await page.locator('#library-sort').selectOption('recent');
+                    await control.selectOption('recent:desc');
                     await recordCard(samples[0].title).click();
                     await page.locator('.library-detail-panel.open').waitFor();
                     const detailScroll = await page.locator('.detail-panel-scroll').evaluate(element => {
@@ -553,6 +549,7 @@ const samples = [
                     await page.locator('[onclick="app.selectMediaType(\'book\')"]').click();
                     await page.locator('.book-search-container').waitFor();
                     await page.emulateMedia({ colorScheme: 'dark' });
+                    await settle();
                     await readableContrast('.book-search-container .accordion-toggle, .book-search-container .btn-primary:not([disabled])');
                 } finally {
                     await page.emulateMedia({ colorScheme: 'light' });
@@ -667,7 +664,17 @@ const samples = [
     } finally {
         if (backend) backend.kill();
         await page?.unrouteAll({ behavior: 'ignoreErrors' });
-        if (browser) await browser.close();
+        // This harness owns the server and its browser process. A cancelled
+        // route.fetch can otherwise hold graceful context shutdown open.
+        const ownedBrowser=browserServer?.process();
+        const closing=Promise.allSettled([browserServer?.kill(),browser?.close()]);
+        await Promise.race([closing,new Promise(resolve=>setTimeout(resolve,3000))]);
+        if(ownedBrowser && ownedBrowser.exitCode===null && ownedBrowser.signalCode===null) {
+            if(process.platform==='win32')spawnSync('taskkill.exe',['/PID',String(ownedBrowser.pid),'/T','/F'],{windowsHide:true,stdio:'ignore',timeout:10000});
+            else ownedBrowser.kill('SIGKILL');
+            for(let count=0;count<20 && ownedBrowser.exitCode===null && ownedBrowser.signalCode===null;count++)await new Promise(resolve=>setTimeout(resolve,100));
+            assert.ok(ownedBrowser.exitCode!==null || ownedBrowser.signalCode!==null,'Owned headless browser must stop');
+        }
         if (assets) { assets.closeAllConnections(); await new Promise(resolve => assets.close(resolve)); }
     }
 })().then(() => {

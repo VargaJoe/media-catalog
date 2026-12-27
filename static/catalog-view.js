@@ -2,13 +2,54 @@
 (function (root) {
     'use strict';
     const fold = value => String(value ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('hu');
+    const collator = new Intl.Collator('hu', {numeric: true});
+    const criteria = {
+        recent: 'Felvitel', title: 'Cím', author: 'Szerző / alkotó', year: 'Megjelenési év',
+        acquired: 'Beszerzés', modified: 'Módosítás', original: 'Első kiadás'
+    };
+    const dateFields = {recent: 'date_added', acquired: 'acquisition_date', modified: 'last_modified', original: 'original_publish_date'};
     const defaultDirection = sort => ['title', 'author'].includes(sort) ? 'asc' : 'desc';
     function directionLabel(sort, direction) {
         const descending = direction === 'desc';
-        if (sort === 'recent') return descending ? 'Újak elöl' : 'Régiek elöl';
-        if (sort === 'year') return descending ? 'Csökkenő' : 'Növekvő';
+        if (dateFields[sort]) return descending ? 'újabb elöl' : 'régebbi elöl';
+        if (sort === 'year') return descending ? 'csökkenő' : 'növekvő';
         return descending ? 'Z–A' : 'A–Z';
     }
+    const orders = Object.entries(criteria).flatMap(([sort, label]) => {
+        const first = defaultDirection(sort);
+        return [first, first === 'asc' ? 'desc' : 'asc'].map(direction => ({
+            value: sort + ':' + direction, label: label + ' · ' + directionLabel(sort, direction), sort, direction
+        }));
+    });
+
+    // Imported original publication dates may only specify a year or month.
+    // Avoid locale-dependent Date.parse guesses for free-form values.
+    function dateKey(value) {
+        const match = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(String(value ?? '').trim());
+        if (!match) return null;
+        const year = Number(match[1]), month = Number(match[2] || 1), day = Number(match[3] || 1);
+        if (!year || month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return null;
+        return year * 10000 + Number(match[2] || 0) * 100 + Number(match[3] || 0);
+    }
+
+    function creator(item) {
+        return item.creator || item.authors || '';
+    }
+
+    function sortKey(item, sort) {
+        if (sort === 'title') return String(item.title ?? '').trim() || null;
+        if (sort === 'author') return creator(item).trim() || null;
+        if (sort === 'year') return Number(item.publication_year) || null;
+        return dateKey(item[dateFields[sort] || 'date_added']);
+    }
+
+    function pageOf(result, page, size = 100) {
+        const pages = Math.max(1, Math.ceil(result.length / size));
+        const current = Math.max(1, Math.min(Number.isInteger(page) ? page : 1, pages));
+        const offset = (current - 1) * size;
+        return {current, pages, offset, items: result.slice(offset, offset + size)};
+    }
+
     function select(items, state = {}) {
         const words = fold(state.query).trim().split(/\s+/).filter(Boolean);
         const compactQuery = String(state.query ?? '').replace(/[\s-]/g, '').toUpperCase();
@@ -20,24 +61,30 @@
             if (state.ownership === 'missing' && item.collection_status !== false) return false;
             if (!matchesGame(item, state)) return false;
             if (letter && letter !== 'all' && !String(item.title ?? '').normalize('NFC').toLocaleLowerCase('hu').startsWith(letter)) return false;
+            if (!words.length) return true;
             const gameWords = item.media_type === 'game' ? [item.game_summary?.base_game_title,
                 ...(item.game_summary?.ownerships || []).flatMap(row => [row.store, row.platform])] : [];
-            const searchable = fold([item.title, item.subtitle, item.authors, item.isbn, ...gameWords].filter(Boolean).join(' '));
+            const searchable = fold([item.title, item.subtitle, item.authors, item.creator, item.isbn, ...gameWords].filter(Boolean).join(' '));
             if (isbnQuery && String(item.isbn ?? '').replace(/[\s-]/g, '').toUpperCase().includes(compactQuery)) return true;
             return words.every(word => searchable.includes(word));
         });
-        const titleCompare = (a, b) => String(a.title ?? '').localeCompare(String(b.title ?? ''), 'hu', {numeric: true}) || Number(a.id) - Number(b.id);
-        let compare;
-        if (state.sort === 'title') compare = titleCompare;
-        else if (state.sort === 'author') compare = (a, b) => String(a.authors ?? '').localeCompare(String(b.authors ?? ''), 'hu') || titleCompare(a, b);
-        else if (state.sort === 'year') compare = (a, b) => Number(b.publication_year || 0) - Number(a.publication_year || 0) || titleCompare(a, b);
-        else compare = (a, b) => String(b.date_added || '').localeCompare(String(a.date_added || '')) || Number(b.id) - Number(a.id);
-        const direction = ['asc', 'desc'].includes(state.direction) ? state.direction : defaultDirection(state.sort);
-        // Reverse the complete comparator, including its stable tie breaks.
-        // The default order remains compatible with existing sort identifiers.
-        const factor = direction === defaultDirection(state.sort) ? 1 : -1;
-        result.sort((a, b) => factor * compare(a, b));
-        return result;
+        const sort = state.sort || 'recent';
+        const direction = ['asc', 'desc'].includes(state.direction) ? state.direction : defaultDirection(sort);
+        const factor = direction === 'asc' ? 1 : -1;
+        const tie = direction === defaultDirection(sort) ? 1 : -1;
+        const rows = result.map(item => ({item, key: sortKey(item, sort)}));
+        rows.sort(({item: a, key: left}, {item: b, key: right}) => {
+            // Unknown values stay at the end in both directions.
+            if ((left == null) !== (right == null)) return left == null ? 1 : -1;
+            const primary = typeof left === 'string' ? collator.compare(left, right) : left - right;
+            if (primary) return factor * primary;
+            if (sort !== 'recent' && sort !== 'title') {
+                const title = collator.compare(a.title ?? '', b.title ?? '');
+                if (title) return tie * title;
+            }
+            return (sort === 'recent' ? factor : tie) * (Number(a.id) - Number(b.id));
+        });
+        return rows.map(row => row.item);
     }
     function matchesGame(item, state) {
         const kind = state.gameKind || 'all';
@@ -87,7 +134,7 @@
     function icon(name) {
         return `<svg class="catalog-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || ''}</svg>`;
     }
-    const view = Object.freeze({select, fields, icon, defaultDirection, directionLabel, gameFilterOptions});
+    const view = Object.freeze({select, pageOf, orders, creator, fields, icon, defaultDirection, directionLabel, gameFilterOptions});
     root.CatalogView = view;
     if (typeof module !== 'undefined' && module.exports) module.exports = view;
 })(typeof window !== 'undefined' ? window : globalThis);

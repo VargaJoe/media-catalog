@@ -51,8 +51,8 @@ class App {
         this.currentMediaTypeFilter = 'all';
         this.libraryQuery = '';
         this.libraryLetter = 'all';
-        this.librarySort = 'recent';
-        this.librarySortDirection = 'desc';
+        this.libraryOrder = window.CatalogView.orders[0];
+        this.libraryPage = 1;
         this.libraryOwnedOnly = false;
         this.gameStoreFilter = '';
         this.gamePlatformFilter = '';
@@ -205,6 +205,7 @@ class App {
     }
 
     renderLibrary() {
+        this.restoreLibraryOrder();
         // Always show split-panel layout (sidebar | books-list with detail panel overlay)
         const detailPanel = this.selectedBook ? this.renderDetailPanel(this.selectedBook) : '';
 
@@ -216,12 +217,12 @@ class App {
                             <h2 class="library-title">Katalógus</h2>
                             <div class="library-stats">
                                 <span class="library-count" aria-live="polite"><strong id="library-item-count">${this.books.length}</strong> <span id="library-count-label">elem</span></span>
-                                <div class="library-sort-controls">
-                                  <label class="library-sort-label"><span class="sr-only">Rendezés</span><select id="library-sort" class="library-sort" aria-label="Rendezés" onchange="app.setLibrarySort(this.value)">
-                                    ${[['recent','Felvitel ideje'],['title','Cím szerint'],['author','Szerző szerint'],['year','Év szerint']].map(([value,label])=>`<option value="${value}"${this.librarySort === value ? ' selected' : ''}>${label}</option>`).join('')}
-                                  </select></label>
-                                  <button id="library-sort-direction" type="button" class="library-sort-direction" onclick="app.toggleLibrarySortDirection()" ${this.librarySortDirectionAttributes()}>${this.librarySortDirectionContent()}</button>
-                                </div>
+                                <label class="library-sort-label">
+                                    <span>Rendezés</span>
+                                    <select id="library-sort" class="library-sort" aria-label="Rendezés" onchange="app.setLibrarySort(this.value)">
+                                        ${window.CatalogView.orders.map(order => `<option value="${order.value}"${this.libraryOrder === order ? ' selected' : ''}>${order.label}</option>`).join('')}
+                                    </select>
+                                </label>
                             </div>
                             <div class="library-header-actions">
                                 <button type="button" class="btn" onclick="app.toggleLibrarySearch()" aria-label="Keresés">${window.CatalogView.icon('search')}Keresés</button>
@@ -270,6 +271,7 @@ class App {
                         </aside>
                         <div class="library-content">
                           <label id="library-search-row" class="library-search-row" ${this.librarySearchOpen ? '' : 'hidden'}>${window.CatalogView.icon('search')}<input id="library-search" type="search" placeholder="Cím, szerző, ISBN…" aria-label="Keresés a könyvtárban" value="${this.escapeHtml(this.libraryQuery)}" oninput="app.searchLibrary(this.value)"></label>
+                          <div id="library-order-notice" role="status" hidden></div>
                           <div id="books-list"></div>
                         </div>
                         <!-- End of content area -->
@@ -617,26 +619,42 @@ class App {
 
     // Overview, people and import controllers are installed by whole-app.js.
 
+    async loadCreators() {
+        if (catalogClient.info?.creator_summary !== 1) return {state: 'unsupported'};
+        try {
+            const response = await catalogClient.fetch('/api/items/creator-summary', {quiet: true, background: true});
+            if (!response.ok) return {state: 'error'};
+            const {items} = await response.json();
+            return {state: 'ready', names: new Map(items.map(item => [item.item_id, item.creator]))};
+        } catch (_) {
+            return {state: 'error'};
+        }
+    }
+
     async loadBooks() {
+        const request = this.booksRequest = (this.booksRequest || 0) + 1;
         const revision = this.renderRevision;
         const generation = catalogClient.generation;
+        const current = () => revision === this.renderRevision && generation === catalogClient.generation && request === this.booksRequest;
         try {
-            const response = await catalogClient.fetch(`${API_BASE}/items`);
+            const [response, creators] = await Promise.all([catalogClient.fetch(`${API_BASE}/items`), this.loadCreators()]);
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const books = await response.json();
-            if (revision !== this.renderRevision || generation !== catalogClient.generation) return;
+            if (!current()) return;
+            this.creatorState = creators.state;
+            for (const book of books) book.creator = creators.names?.get(book.id);
             this.books = books;
-            await this.refreshGameLibrary();
-            if (revision !== this.renderRevision || generation !== catalogClient.generation) return;
+            await this.refreshGameLibrary(false);
+            if (!current()) return;
             this.displayBooks();
         } catch (error) {
             console.error('Error loading books:', error);
             const container = document.getElementById('books-list');
-            if (container && revision === this.renderRevision) container.innerHTML = '<div class="empty-state" role="status"><h3>A katalógus nem tölthető be</h3><p>Az adatok lekérése sikertelen.</p><button class="btn" onclick="app.loadBooks()">Újrapróbálás</button></div>';
+            if (container && current()) container.innerHTML = '<div class="empty-state" role="status"><h3>A katalógus nem tölthető be</h3><p>Az adatok lekérése sikertelen.</p><button class="btn" onclick="app.loadBooks()">Újrapróbálás</button></div>';
         }
     }
 
-    async refreshGameLibrary() {
+    async refreshGameLibrary(render = true) {
         const books = this.books;
         const revision = this.renderRevision;
         const generation = catalogClient.generation;
@@ -670,7 +688,7 @@ class App {
             this.gameLibrarySummaryState = 'error';
         }
         this.syncGameLibraryFilters();
-        if (this.currentPage === 'library') this.displayBooks();
+        if (render && this.currentPage === 'library') this.displayBooks();
         return this.gameLibrarySummaryState === 'ready';
     }
 
@@ -719,13 +737,23 @@ class App {
             return;
         }
 
-        const displayedBooks = window.CatalogView.select(this.books, {
+        const {sort, direction} = this.libraryOrder || window.CatalogView.orders[0];
+        const filters = {
             mediaType: this.currentMediaTypeFilter, query: this.libraryQuery,
-            letter: this.libraryLetter, owned: this.libraryOwnedOnly, ownership: this.libraryOwnership, sort: this.librarySort,
-            direction: this.librarySortDirection,
+            letter: this.libraryLetter, owned: this.libraryOwnedOnly, ownership: this.libraryOwnership, sort, direction,
             ...(this.gameLibrarySummaryState === 'ready' && ['all', 'game'].includes(this.currentMediaTypeFilter)
                 ? {gameStore: this.gameStoreFilter, gamePlatform: this.gamePlatformFilter, gameKind: this.gameKindFilter} : {})
-        });
+        };
+        const key = JSON.stringify(filters);
+        if (key !== this.libraryPageKey) {
+            this.libraryPageKey = key;
+            this.libraryPage = 1;
+            this.scrollLibraryToTop();
+        }
+        const results = window.CatalogView.select(this.books, filters);
+        const page = window.CatalogView.pageOf(results, this.libraryPage);
+        this.libraryPage = page.current;
+        this.showLibraryOrderNotice();
         const filterDot = document.querySelector('.library-filter-dot');
         if (filterDot) filterDot.hidden = !(this.currentMediaTypeFilter !== 'all' || this.libraryQuery ||
             this.libraryLetter !== 'all' || this.libraryOwnedOnly || (this.libraryOwnership && this.libraryOwnership !== 'all') ||
@@ -733,18 +761,18 @@ class App {
 
         const itemCount = document.getElementById('library-item-count');
         if (itemCount) {
-            itemCount.textContent = displayedBooks.length;
+            itemCount.textContent = results.length;
         }
 
-        if (displayedBooks.length === 0) {
+        if (results.length === 0) {
             container.innerHTML = this.books.length
                 ? '<div class="empty-state"><h3>Nincs találat</h3><p>Módosítsd a keresést vagy a szűrőket.</p><button type="button" class="btn btn-secondary" onclick="app.resetLibraryFilters()">Szűrők törlése</button></div>'
                 : '<div class="empty-state"><h3>A katalógus még üres</h3><p>A Felvitel gombbal hozzáadhatod az első elemet.</p></div>';
             return;
         }
 
-        // const booksHtml = this.books.slice(0, 20).map(book => {
-        const booksHtml = displayedBooks.map(book => {
+        const booksHtml = page.items.map(book => {
+            const creator = window.CatalogView.creator(book);
             const inCollection = book.collection_status !== false;
             const collectionMarker = `<span class="collection-marker ${inCollection ? 'in-collection' : 'not-in-collection'}" aria-label="${inCollection ? 'Saját példány' : 'Nincs meg'}">${inCollection ? '✓' : '−'}</span>`;
             const extraFields = window.CatalogView.fields(book).map(([label,value]) => `<span class="book-extra-field"><span class="book-extra-label">${label}</span> <span class="book-extra-value">${this.escapeHtml(value)}</span></span>`).join('');
@@ -759,7 +787,7 @@ class App {
                     ${this.gameLibrary?.card(book) || ''}
                     <h3 class="book-title">${this.escapeHtml(book.title)}</h3>
                     ${book.subtitle ? `<p class="book-subtitle">${this.escapeHtml(book.subtitle)}</p>` : ''}
-                    ${book.authors ? `<p class="book-authors">${this.escapeHtml(book.authors)}</p>` : ''}
+                    ${creator ? `<p class="book-authors">${this.escapeHtml(creator)}</p>` : ''}
                     ${book.publication_year ? `<p class="book-year">${this.escapeHtml(book.publication_year)}</p>` : ''}
                     <span class="book-extra-fields">${extraFields || '<span class="book-extra-field">További adatok nincsenek megadva</span>'}</span>
                 </div>
@@ -767,7 +795,28 @@ class App {
             </button>
         `}).join('');
 
-        container.innerHTML = `<div class="books-grid">${booksHtml}</div>`;
+        const pager = position => page.pages <= 1 ? '' : `
+            <nav class="library-pages" aria-label="Lapozás ${position === 'top' ? 'felül' : 'alul'}">
+                <button type="button" class="btn" aria-label="Előző oldal" onclick="app.goToLibraryPage(${page.current - 1})" ${page.current === 1 ? 'disabled' : ''}>←</button>
+                <span aria-live="polite">${page.offset + 1}–${page.offset + page.items.length} / ${results.length}</span>
+                <select aria-label="Oldal" onchange="app.goToLibraryPage(Number(this.value))">
+                    ${Array.from({length: page.pages}, (_, i) => `<option value="${i + 1}"${i + 1 === page.current ? ' selected' : ''}>${i + 1}. oldal</option>`).join('')}
+                </select>
+                <button type="button" class="btn" aria-label="Következő oldal" onclick="app.goToLibraryPage(${page.current + 1})" ${page.current === page.pages ? 'disabled' : ''}>→</button>
+            </nav>`;
+        container.innerHTML = `${pager('top')}<div class="books-grid">${booksHtml}</div>${pager('bottom')}`;
+    }
+
+    scrollLibraryToTop() {
+        const content = document.querySelector('.library-content');
+        if (content) content.scrollTop = 0;
+    }
+
+    goToLibraryPage(page) {
+        this.libraryPage = page;
+        this.displayBooks();
+        this.scrollLibraryToTop();
+        document.querySelector('#books-list .book-card')?.focus({preventScroll: true});
     }
 
     async viewBook(bookId) {
@@ -4939,40 +4988,56 @@ class App {
         else { this.libraryQuery = ''; const field = document.getElementById('library-search'); if (field) field.value = ''; this.displayBooks(); }
     }
 
-    setLibrarySort(value) {
-        if (!['recent', 'title', 'author', 'year'].includes(value)) return;
-        this.librarySort = value;
-        this.librarySortDirection = window.CatalogView.defaultDirection(value);
-        this.syncLibrarySortDirection();
+    restoreLibraryOrder() {
+        const identity = catalogClient.catalogIdentity;
+        if (identity && identity === this.libraryOrderIdentity) return;
+        this.libraryOrderIdentity = identity;
+        this.orderSaveRevision = (this.orderSaveRevision || 0) + 1;
+        this.libraryPageKey = null;
+        this.orderSaveFailed = false;
+        const native = window.catalogLifecycle?.ordering;
+        let saved;
+        try {
+            if (identity) saved = native ? native.read() : window.localStorage.getItem('media-catalog.order.v1:' + identity);
+        } catch (_) {
+            this.orderSaveFailed = true;
+        }
+        this.libraryOrder = window.CatalogView.orders.find(order => order.value === saved) || window.CatalogView.orders[0];
+    }
+
+    async setLibrarySort(value) {
+        const order = window.CatalogView.orders.find(option => option.value === value);
+        if (!order) return;
+        const revision = ++this.orderSaveRevision;
+        this.libraryOrder = order;
+        this.orderSaveFailed = false;
         this.displayBooks();
+        const identity = this.libraryOrderIdentity;
+        const native = window.catalogLifecycle?.ordering;
+        try {
+            if (!identity || identity !== catalogClient.catalogIdentity) throw new Error('Missing catalog identity');
+            if (native) await native.save(value);
+            else window.localStorage.setItem('media-catalog.order.v1:' + identity, value);
+        } catch (_) {
+            if (revision === this.orderSaveRevision && identity === this.libraryOrderIdentity) {
+                this.orderSaveFailed = true;
+                this.showLibraryOrderNotice();
+            }
+        }
     }
 
-    librarySortDirectionAttributes() {
-        const current = window.CatalogView.directionLabel(this.librarySort, this.librarySortDirection);
-        const next = window.CatalogView.directionLabel(this.librarySort, this.librarySortDirection === 'asc' ? 'desc' : 'asc');
-        return `aria-label="Rendezési irány: ${current}. Váltás: ${next}." title="${current}; váltás: ${next}" aria-pressed="${this.librarySortDirection === 'desc'}" data-direction="${this.librarySortDirection}"`;
-    }
-
-    librarySortDirectionContent() {
-        return `${window.CatalogView.icon(this.librarySortDirection === 'asc' ? 'ascending' : 'descending')}<span>${window.CatalogView.directionLabel(this.librarySort, this.librarySortDirection)}</span>`;
-    }
-
-    syncLibrarySortDirection() {
-        const button = document.getElementById('library-sort-direction');
-        if (!button) return;
-        const current = window.CatalogView.directionLabel(this.librarySort, this.librarySortDirection);
-        const next = window.CatalogView.directionLabel(this.librarySort, this.librarySortDirection === 'asc' ? 'desc' : 'asc');
-        button.setAttribute('aria-label', `Rendezési irány: ${current}. Váltás: ${next}.`);
-        button.title = `${current}; váltás: ${next}`;
-        button.setAttribute('aria-pressed', String(this.librarySortDirection === 'desc'));
-        button.dataset.direction = this.librarySortDirection;
-        button.innerHTML = this.librarySortDirectionContent();
-    }
-
-    toggleLibrarySortDirection() {
-        this.librarySortDirection = this.librarySortDirection === 'asc' ? 'desc' : 'asc';
-        this.syncLibrarySortDirection();
-        this.displayBooks();
+    showLibraryOrderNotice() {
+        const notice = document.getElementById('library-order-notice');
+        if (!notice) return;
+        const messages = [];
+        if (this.orderSaveFailed) messages.push('A rendezés csak erre a munkamenetre érvényes.');
+        if (this.libraryOrder?.sort === 'author' && this.creatorState !== 'ready') {
+            messages.push(this.creatorState === 'error'
+                ? 'A kapcsolt alkotók betöltése sikertelen. A rendezés a szerző mezőt használja.'
+                : 'A szerver frissítéséig a rendezés a szerző mezőt használja.');
+        }
+        notice.textContent = messages.join(' ');
+        notice.hidden = !messages.length;
     }
 
     setLibraryOwned(value) {

@@ -12,6 +12,11 @@ class ItemRepository(ABC):
         pass
 
     @abstractmethod
+    def get_creator_summary(self) -> Dict[int, str]:
+        """Return primary creator labels by item ID, excluding free-text authors."""
+        pass
+
+    @abstractmethod
     def get_by_id(self, item_id: int) -> Optional[MediaItem]:
         """Get an item by ID."""
         pass

@@ -303,6 +303,38 @@ class SQLiteItemRepository(GameLibraryMixin, ItemRepository):
             models = query.all()
             return [self._model_to_domain(model) for model in models]
 
+    def get_creator_summary(self) -> Dict[int, str]:
+        """Read credits and type-specific fallbacks in one catalog snapshot."""
+        query = text("""
+            SELECT l.item_id, p.name, 0 AS fallback, l.id AS source_id
+            FROM item_people l
+            JOIN people p ON p.id = l.person_id
+            JOIN media_items i ON i.id = l.item_id
+            WHERE l.role_type = CASE COALESCE(NULLIF(i.media_type, ''), 'book')
+                WHEN 'book' THEN 'author'
+                WHEN 'comic' THEN 'writer'
+                WHEN 'movie' THEN 'director'
+                WHEN 'music' THEN 'album_artist'
+                WHEN 'board_game' THEN 'designer'
+                WHEN 'game' THEN 'designer'
+            END
+            UNION ALL
+            SELECT m.item_id, m.meta_value, 1, m.id
+            FROM item_metadata m
+            JOIN media_items i ON i.id = m.item_id
+            WHERE (i.media_type = 'music' AND m.meta_key = 'album_artist')
+               OR (i.media_type = 'game' AND m.meta_key = 'developer')
+            ORDER BY item_id, fallback, source_id
+        """)
+        # Preserve link order and collapse duplicate credits before joining names.
+        names: Dict[int, Dict[str, None]] = {}
+        with self._get_db() as db:
+            for item_id, value, fallback, _ in db.execute(query):
+                name = (value or "").strip()
+                if name and not (fallback and item_id in names):
+                    names.setdefault(item_id, {})[name] = None
+        return {item_id: ", ".join(credits) for item_id, credits in names.items()}
+
     def get_by_id(self, item_id: int) -> Optional[MediaItem]:
         """Get a book by ID."""
         with self._get_db() as db:

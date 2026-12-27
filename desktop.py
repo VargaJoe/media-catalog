@@ -209,6 +209,14 @@ def install_close_guard(window) -> None:
             def check():
                 try:
                     if window.evaluate_js("window.catalogCanLeave ? window.catalogCanLeave() : true") is not False:
+                        # The WebView can still have queued profile writes on Alt+F4.
+                        # Wait off the UI thread, bounded in case the renderer hangs.
+                        flushed = threading.Event()
+                        window.evaluate_js(
+                            "Promise.resolve(window.catalogLifecycle?.ordering?.flush()).then(() => true)",
+                            callback=lambda _: flushed.set(),
+                        )
+                        flushed.wait(3)
                         state["allowed"] = True
                         window.destroy()
                 except Exception:

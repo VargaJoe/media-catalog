@@ -17,6 +17,31 @@ from desktop_catalog import CatalogSession, DesktopCatalog, _load_operation_mark
 
 
 class SessionTests(unittest.TestCase):
+    def test_orders_survive_origin_changes_and_reject_stale_writes(self):
+        with tempfile.TemporaryDirectory() as work:
+            bridge = DesktopCatalog("http://127.0.0.1:43111", Path(work))
+            first = {"mode": "remote", "url": "https://first.example.test"}
+            second = DesktopCatalog("http://127.0.0.1:43112", Path(work))
+            key = bridge.open_catalog(first)["order_key"]
+            bridge.save_catalog_order(key, "author:desc")
+            bridge.close_catalog()
+            other = bridge.open_catalog({"mode": "remote", "url": "https://other.example.test"})
+            self.assertIsNone(other["order"])
+            with self.assertRaises(ValueError):
+                bridge.save_catalog_order(key, "recent:asc")
+            with self.assertRaises(ValueError):
+                bridge.save_catalog_order(other["order_key"], "unexpected")
+            bridge.save_catalog_order(other["order_key"], "modified:asc")
+            bridge.close_catalog()
+            second.open_catalog({"mode": "remote", "url": "https://third.example.test"})
+            second.save_catalog_page("library")
+            second.close_catalog()
+            restarted = DesktopCatalog("http://127.0.0.1:45222", Path(work))
+            session = restarted.open_catalog(first)
+            self.assertEqual(session["order"], "author:desc")
+            restarted.close_catalog()
+            self.assertEqual(restarted.open_catalog(other["active"])["order"], "modified:asc")
+
     def test_personal_pages_survive_native_session_restart(self):
         with tempfile.TemporaryDirectory() as work:
             for page in ("history", "progress", "lists"):
