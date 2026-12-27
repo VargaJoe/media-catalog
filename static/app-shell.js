@@ -159,7 +159,7 @@
             }
         }, true);
         document.addEventListener('focusin', event => {
-            if (mode !== 'closed' && narrow.matches && !root.app?.modalInertState && !focusTargets().includes(event.target)) elements.close.focus();
+            if (!root.CoverViewer?.isOpen() && mode !== 'closed' && narrow.matches && !root.app?.modalInertState && !focusTargets().includes(event.target)) elements.close.focus();
         });
         narrow.addEventListener('change', () => { if (narrow.matches) closePanel(false); sync(); });
         root.addEventListener('resize', sync);

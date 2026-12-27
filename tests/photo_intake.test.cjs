@@ -447,7 +447,8 @@ test('persisted photo receipt separates reviewed fields, observations, source an
 test('stored photo receipt ID is hidden from book metadata and only the human provenance control is shown', () => {
     const fs = require('node:fs');
     const vm = require('node:vm');
-    const context = vm.createContext({ window: {}, URL });
+    const context = vm.createContext({ window: {ItemDetails: require('../static/item-details.js')},
+        layoutManager: {getCurrentLayout: () => 'detailed-v1'}, URL });
     vm.runInContext(fs.readFileSync(require('node:path').join(__dirname, '../static/app.js'), 'utf8') + '\nglobalThis.app = Object.create(App.prototype);', context);
     const html = context.app.renderTypeMetadataDetails('book', { photo_save_receipt: receiptId, custom_note: 'Visible note' }) + context.app.renderPhotoReceiptControl(receiptBook);
     assert.ok(!html.includes(receiptId));

@@ -7,7 +7,7 @@ import uuid
 from sqlalchemy import create_engine, event, or_, text
 from sqlalchemy.orm import sessionmaker, Session
 
-from domain.models import MediaItem, MediaItemCreate, MediaItemUpdate, TYPE_METADATA_MODELS
+from domain.models import CoverListConflict, MediaItem, MediaItemCreate, MediaItemUpdate, TYPE_METADATA_MODELS
 from domain.clz_identity import ImportVolumeGroupConflict, import_volume_item_ids
 from repositories.item_repository import ItemRepository
 from infrastructure.models import (Base, MediaItemModel, ItemMetadataModel, ItemPersonModel,
@@ -551,6 +551,8 @@ class SQLiteItemRepository(GameLibraryMixin, ItemRepository):
                     or update_data.get('media_type', model.media_type) not in allowed_media_types):
                 raise PermissionError('Media type is outside the client permissions')
             self._check_game_type_change(db, model, update_data.get('media_type', model.media_type))
+            if 'expected_covers' in update_data and update_data.pop('expected_covers') != model.covers:
+                raise CoverListConflict('The cover list changed. Reopen the item to review it.')
             if 'covers' in update_data:
                 if allowed_media_types is not None:
                     from infrastructure.cover_repository import require_scoped_cover_paths

@@ -36,6 +36,7 @@ from pydantic import BaseModel
 from domain.enrichment import SourceDetails
 
 from domain.models import (
+    CoverListConflict,
     MEDIA_TYPES,
     TYPE_METADATA_MODELS,
     ItemPerson,
@@ -130,6 +131,7 @@ app.include_router(create_photo_router(get_item_repository, MEDIA_DIR))
 app.include_router(create_game_library_router(get_item_repository))
 app.include_router(create_cover_router(get_item_repository, MEDIA_DIR))
 app.state.scoped_covers = 1
+app.state.cover_list_guard = 1
 from api.tracking import create_tracking_router
 app.include_router(create_tracking_router(get_item_repository))
 app.state.personal_tracking = 1
@@ -413,7 +415,7 @@ def update_item(item_id: int, item: MediaItemUpdate, repo: ItemRepository = Depe
                         if credential is not None else repo.update(item_id, item))
     except PermissionError as error:
         raise HTTPException(403, str(error)) from error
-    except GameConflict as error:
+    except (GameConflict, CoverListConflict) as error:
         raise HTTPException(409, str(error)) from error
     if not updated_item:
         raise HTTPException(status_code=404, detail="Item not found")
@@ -475,8 +477,11 @@ async def upload_cover(item_id: int, cover: UploadFile = File(...), repo: ItemRe
     if item.covers:
         try:
             current_covers = json.loads(item.covers)
-        except:
-            current_covers = []
+        except ValueError:
+            current_covers = None
+        if not isinstance(current_covers, list):
+            cover_path.unlink(missing_ok=True)
+            raise HTTPException(409, "Existing cover list cannot be updated")
 
     # Add new cover to the list
     cover_url = f"covers/{cover_filename}"
@@ -484,9 +489,14 @@ async def upload_cover(item_id: int, cover: UploadFile = File(...), repo: ItemRe
         current_covers.append(cover_url)
 
     # Update book
-    update_data = MediaItemUpdate(covers=json.dumps(current_covers))
-    updated_item = repo.update(item_id, update_data)
+    update_data = MediaItemUpdate(covers=json.dumps(current_covers), expected_covers=item.covers)
+    try:
+        updated_item = repo.update(item_id, update_data)
+    except CoverListConflict as error:
+        cover_path.unlink(missing_ok=True)
+        raise HTTPException(409, str(error)) from error
     if not updated_item:
+        cover_path.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail="Failed to update item with cover")
 
     return {"message": "Cover uploaded successfully", "cover_path": cover_url}

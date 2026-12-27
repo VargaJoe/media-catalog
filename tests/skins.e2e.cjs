@@ -350,9 +350,9 @@ const samples = [
                     assert.ok(detailScroll.top > 0 && detailScroll.height > detailScroll.viewport * 1.5, 'Real item detail must have long scrollable content');
                     await settle();
                     const actions = await bounds('.detail-panel-actions');
-                    assert.ok(actions.top >= 0 && actions.bottom <= viewport.height + 1, 'Edit/Delete footer must stay fully visible while details scroll');
-                    assert.equal(await page.getByRole('button', { name: /Edit Item/ }).isVisible(), true);
-                    assert.equal(await page.getByRole('button', { name: /Delete/ }).isVisible(), true);
+                    assert.ok(actions.top >= 0 && actions.bottom <= viewport.height + 1, 'Quick view footer must stay fully visible while details scroll');
+                    assert.equal(await page.getByRole('button', { name: /Teljes adatlap/ }).isVisible(), true);
+                    assert.equal(await page.locator('.library-detail-panel [onclick*="deleteBook"], .library-detail-panel [onclick*="startEdit"]').count(), 0);
                     if (isMobile(viewport)) await fullViewport('.library-detail-panel');
                     else {
                         assert.deepEqual(await bounds('.library-header-banner'), header, 'Desktop header and detail actions must remain visible together');
@@ -456,7 +456,8 @@ const samples = [
                     assert.equal(await page.evaluate(() => mediaCatalogHandleBack()), true);
                     await recordCard(samples[0].title).click();
                     await page.locator('.library-detail-panel.open').waitFor();
-                    await page.getByRole('button', { name: /Edit Item/ }).click();
+                    await page.locator('.sheet-open').click();
+                    await page.locator('.sheet-edit').click();
                     await page.locator('#edit-item-form').waitFor();
                     if (isMobile(viewport)) await fullViewport('#book-form-container');
                     await page.locator('#edit-item-form input[name="title"]').fill('Unsaved fixture change');

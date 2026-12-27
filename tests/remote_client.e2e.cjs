@@ -172,7 +172,9 @@ const root = path.resolve(__dirname, '..');
 
         await page.locator('.book-card').first().click();
         await page.locator('.library-detail-panel.open').waitFor();
-        await page.getByRole('button', { name: 'Edit Item' }).click();
+        await page.locator('.sheet-open').click();
+        await page.locator('.sheet-edit').click();
+        await page.locator('#edit-item-form').waitFor();
         await page.locator('#book-form-container.active').waitFor();
         assert.equal(await page.evaluate(() => {
             const form = document.querySelector('#book-form-container').getBoundingClientRect();

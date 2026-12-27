@@ -382,8 +382,13 @@ class MediaItemCreate(PhysicalMeasurements):
         return _validate_media_type(value)
 
 
+class CoverListConflict(Exception):
+    """The item acquired a different cover list while the editor was open."""
+
+
 class MediaItemUpdate(PhysicalMeasurements):
     """Data model for updating an existing media item."""
+    expected_covers: Optional[str] = None
     media_type: Optional[str] = None
     clz_source_id: Optional[str] = None
     title: Optional[str] = None

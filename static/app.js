@@ -115,6 +115,10 @@ class App {
         // reconciliation rather than replacing its modal with a fresh library.
         if (page === this.currentPage && this.photoIntake?.active) return;
         if (document.getElementById('book-form-container')?.classList.contains('active')) {
+            if (document.querySelector('#edit-item-form[data-saving]')) {
+                window.history.replaceState(null, '', `#${this.currentPage}`);
+                return;
+            }
             if (document.querySelector('#book-form-container form') && !window.confirm('Elveted az űrlap módosításait?')) {
                 window.history.replaceState(null, '', `#${this.currentPage}`);
                 return;
@@ -248,10 +252,10 @@ class App {
                         </div>
                         <!-- End of content area -->
 
-                        <aside class="library-detail-panel ${this.selectedBook ? 'open' : ''}" aria-label="Item details">
+                        <aside class="library-detail-panel ${this.selectedBook ? 'open' : ''}" aria-label="Gyorsnézet">
                             <div class="mobile-panel-header">
                                 <button type="button" class="mobile-panel-back" onclick="app.backToLibrary()">← Katalógus</button>
-                                <h2>Elem adatai</h2>
+                                <h2>Gyorsnézet</h2>
                             </div>
                             ${detailPanel}
                         </aside>
@@ -269,102 +273,88 @@ class App {
     }
 
     renderDetailPanel(book) {
-        // Right-side detail panel for split-view layout
-        const isEditing = this.editingBookId === book.id;
-
-        if (isEditing) {
-            // Show edit form in detail panel
-            return this.renderEditBookFormPanel(book);
-        }
-
-        const mainFields = [
-            ['Publisher / Studio / Label', book.publisher],
-            ['Publication / Release Year', book.publication_year],
-            ['ISBN', book.isbn],
-            ['Genre', book.genre],
-            ['Language', book.language],
-            ['Country', book.country],
-            ['Format', book.format],
-            ['Pages', book.pages],
-            ['Collection Status', book.collection_status !== false ? 'In Collection' : 'Not In Collection'],
-            ['Location', book.location],
-            ['Quantity', book.quantity]
-        ].map(([label, value]) => this.renderDetailField(label, value)).join('');
-        const publicationFields = [
-            ['Series', book.series],
-            ['Issue No.', book.issue_no],
-            ['Edition', book.edition],
-            ['Printed By', book.printed_by],
-            ['Width', book.width],
-            ['Height', book.height],
-            ['Cover width (mm)', book.width_mm],
-            ['Height (mm)', book.height_mm],
-            ['Spine thickness (mm)', book.thickness_mm],
-            ['Weight (g)', book.weight_g],
-            ['Original Title', book.original_title],
-            ['Original Subtitle', book.original_subtitle],
-            ['Original Publisher', book.original_publisher],
-            ['Original Publish Date', book.original_publish_date],
-            ['Original Country', book.original_country],
-            ['Original Language', book.original_language],
-            ['Extras', book.extras]
-        ].map(([label, value]) => this.renderDetailField(label, value)).join('');
-        const personalFields = [
-            ['Owner', book.owner],
-            ['Acquired', book.acquisition_date],
-            ['Source', book.acquisition_source],
-            ['Condition', book.condition],
-            ['Signed By', book.signed_by],
-            ['Purchase Price', book.acquisition_price],
-            ['Current Value', book.current_value],
-            ['Consumed', book.read_it ? 'Yes' : 'No'],
-            ['Dates', book.reading_dates],
-            ['Tags', book.tags],
-            ['Subjects', book.subjects],
-            ['Rare / Collectible', book.rare ? 'Yes' : 'No']
-        ].map(([label, value]) => this.renderDetailField(label, value)).join('');
-        const notesFields = [
-            ['My Rating', book.rating !== null && book.rating !== undefined ? `${this.escapeHtml(book.rating)}/10` : null],
-            ['Plot / Synopsis', book.plot],
-            ['Notes', book.notes],
-            ['Characters / Additional Credits', book.characters]
-        ].map(([label, value]) => this.renderDetailField(label, value)).join('');
-
+        const skin = layoutManager.getCurrentLayout();
         return `
             <div class="detail-panel-scroll">
                 <div class="book-detail-panel">
                     <div class="book-infobox">
                         <div class="book-cover-section">${this.renderBookCover(book)}</div>
                         <div class="book-info-section">
-                            <div id="book-authors-section-panel" class="book-authors-section book-authors-readonly"></div>
-                            <button class="btn-close-panel" onclick="app.backToLibrary()" title="Close">×</button>
+                            <button type="button" class="btn-close-panel" onclick="app.backToLibrary()" aria-label="Gyorsnézet bezárása">×</button>
                             <span class="media-type-badge">${this.getMediaTypeLabel(book.media_type)}</span>
                             <h2 class="detail-panel-title">${this.escapeHtml(book.title)}</h2>
                             ${book.subtitle ? `<p class="subtitle">${this.escapeHtml(book.subtitle)}</p>` : ''}
-                            <div class="book-id ${book.collection_status !== false ? 'in-collection' : 'not-in-collection'}">
-                                Item #${Number(book.id)}${book.legacy_index ? ` · Legacy #${this.escapeHtml(book.legacy_index)}` : ''}
-                            </div>
+                            ${book.authors ? `<p class="sheet-author">${this.escapeHtml(book.authors)}</p>` : ''}
+                            <span class="sheet-status">${book.collection_status === false ? 'Nincs meg' : 'Saját példány'}</span>
                         </div>
                     </div>
                     <div class="book-detail-fields">
-                        <h3>Main Information</h3>
-                        ${mainFields}
-                        ${publicationFields ? `<h3>Edition / Release Details</h3>${publicationFields}` : ''}
+                        ${window.ItemDetails.preview(book,skin)}
+                        <div id="book-authors-section-panel" class="book-authors-section book-authors-readonly"></div>
                         ${this.renderTypeMetadataDetails(book.media_type, book.type_metadata || {})}
                         ${this.renderPhotoReceiptControl(book)}
-                        <section class="personal-item-entry"><h3>Saját történet és haladás</h3><button class="btn" onclick="app.personalItem(${Number(book.id)})">Előzmények, haladás és listák →</button></section>
-                        <h3>Personal Information</h3>
-                        ${personalFields}
-                        ${notesFields ? `<h3>Plot & Notes</h3>${notesFields}` : ''}
+                        <button type="button" class="sheet-tool sheet-history" onclick="app.personalItem(${Number(book.id)})">Előzmények, haladás és listák →</button>
+                        ${book.plot || book.notes ? `<h3>Tartalom és jegyzetek</h3>${[book.plot, book.notes].filter(Boolean).map(text => `<p class="quick-note">${this.escapeHtml(text)}</p>`).join('')}` : ''}
                         ${this.renderLinksDetails(book.links)}
                     </div>
                 </div>
             </div>
             <div class="detail-panel-actions">
-                <button class="btn btn-primary" onclick="app.startEditItem(${Number(book.id)})">✎ Edit Item</button>
-                <button class="btn btn-danger" onclick="app.deleteBook(${Number(book.id)})">🗑 Delete</button>
+                <button type="button" class="sheet-tool sheet-open" aria-haspopup="dialog" onclick="app.openItemSheet(${Number(book.id)})">Teljes adatlap <span aria-hidden="true">→</span></button>
             </div>
         `;
+    }
+
+    toggleItemActions(button) {
+        const menu = document.getElementById('sheet-actions');
+        menu.hidden = !menu.hidden;
+        button.setAttribute('aria-expanded', String(!menu.hidden));
+        if (!menu.hidden) menu.querySelector('button').focus();
+    }
+
+    async openItemSheet(id) {
+        if (this.selectedBook?.id !== id) return;
+        this.bookSelection = (this.bookSelection || 0) + 1;
+        const generation = catalogClient.generation;
+        const container = this.openModalContainer();
+        const request = this.sheetRequest = {};
+        const current = () => this.sheetRequest === request && this.selectedBook?.id === id &&
+            generation === catalogClient.generation && container.isConnected && this.editingBookId === null;
+        const read = async suffix => {
+            const response = await catalogClient.fetch(`${API_BASE}/items/${id}${suffix}`, {background:true});
+            if (!response.ok) throw new Error('Item detail unavailable');
+            return response.json();
+        };
+        container.innerHTML = '<div class="form-container"><p role="status">Adatlap betöltése…</p><button class="sheet-tool" onclick="app.hideForm()">Bezárás</button></div>';
+        container.querySelector('button').focus();
+        const [record, metadata, credits] = await Promise.allSettled([read(''),read('/metadata'),read('/people')]);
+        if (!current()) return;
+        const retry = `<button class="sheet-tool" type="button" onclick="app.openItemSheet(${id})">Újrapróbálás</button>`;
+        if (!record.value || !metadata.value) {
+            container.innerHTML = `<div class="form-container"><p role="alert">Az adatlap nem tölthető be.</p>${retry}<button class="sheet-tool" onclick="app.hideForm()">Bezárás</button></div>`;
+            container.querySelector('button').focus();
+            return;
+        }
+        // Keep the freshly read row, including any covers added since browsing.
+        const row = this.books.find(book => book.id === id) || this.selectedBook;
+        const item = this.selectedBook = Object.assign(row, record.value, {type_metadata:metadata.value});
+        container.innerHTML = window.ItemDetails.sheet(this,item);
+        container.querySelector('[data-sheet-close]').focus();
+        const warn = message => {
+            container.querySelector('[data-sheet-warning]').innerHTML = message + retry;
+        };
+        if (credits.value) {
+            if (!this.people.length && credits.value.length) await this.loadPeopleOnly();
+            if (!current()) return;
+            container.querySelector('[data-sheet-credits]').innerHTML = this.creditList(credits.value);
+        } else warn('A közreműködők nem tölthetők be.');
+        if (item.media_type === 'game' && catalogClient.info?.game_library === 1) {
+            const [game,owners] = await Promise.allSettled([read('/game'),read('/ownerships')]);
+            if (!current()) return;
+            if (!game.value || !owners.value) warn('A játékadatok hiányosak.');
+            container.querySelector('[data-sheet-game]').innerHTML =
+                window.ItemDetails.gameData(game.value, owners.value || [], this.books);
+        }
     }
 
     renderDetailField(label, value) {
@@ -374,20 +364,13 @@ class App {
 
     renderTypeMetadataDetails(mediaType, metadata) {
         const physicalVolume = this.renderPhysicalVolumeDetails(metadata?.physical_volume);
+        if (layoutManager.getCurrentLayout() !== 'detailed-v1') return physicalVolume;
         const entries = Object.entries(metadata || {}).filter(([key, value]) =>
             key !== 'photo_save_receipt' && key !== 'physical_volume' &&
             value !== null && value !== undefined && value !== ''
         );
         if (entries.length === 0) return physicalVolume;
-        const fields = entries.map(([key, value]) => {
-            const label = key.split('_').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
-            const normalizedBoolean = typeof value === 'string' ? value.toLowerCase() : value;
-            const displayValue = normalizedBoolean === true || normalizedBoolean === 'true'
-                ? 'Yes'
-                : (normalizedBoolean === false || normalizedBoolean === 'false' ? 'No' : value);
-            return this.renderDetailField(label, displayValue);
-        }).join('');
-        return `<h3>${this.getMediaTypeLabel(mediaType)} Metadata</h3>${fields}${physicalVolume}`;
+        return physicalVolume + window.ItemDetails.previewMetadata(entries);
     }
 
     renderPhysicalVolumeDetails(value) {
@@ -431,24 +414,8 @@ class App {
     }
 
     renderLinksDetails(value) {
-        if (!value) return '';
-        let links = [];
-        try {
-            const parsed = typeof value === 'string' ? JSON.parse(value) : value;
-            links = Array.isArray(parsed) ? parsed : [];
-        } catch {
-            links = String(value).split(/\r?\n/).filter(Boolean);
-        }
-        const validLinks = links.map(link => this.safeExternalUrl(link)).filter(Boolean);
-        if (validLinks.length === 0) return '';
-        return `
-            <h3>Links</h3>
-            <ul class="detail-links">
-                ${validLinks.map(link => `
-                    <li><a href="${this.escapeHtml(String(link))}" target="_blank" rel="noopener noreferrer">${this.escapeHtml(String(link))}</a></li>
-                `).join('')}
-            </ul>
-        `;
+        const rows = window.ItemDetails.links(value).filter(row => window.ItemDetails.external(row));
+        return window.ItemDetails.section('Linkek',window.ItemDetails.linkList(rows));
     }
 
     renderEditBookFormPanel(book) {
@@ -731,7 +698,7 @@ class App {
             // Render the detail panel content
             detailPanel.innerHTML = `<div class="mobile-panel-header">
                 <button type="button" class="mobile-panel-back" onclick="app.backToLibrary()">← Katalógus</button>
-                <h2>Elem adatai</h2>
+                <h2>Gyorsnézet</h2>
             </div>${this.renderDetailPanel(book)}`;
 
             // Add open class to show the panel with slide animation
@@ -746,6 +713,7 @@ class App {
         if (this.isMobileTimeline() && this.editingBookId !== null
             && !window.confirm('Elveted a módosításokat és visszatérsz a katalógushoz?')) return;
         if (this.photoReceipt?.active) this.hideForm();
+        this.bookSelection = (this.bookSelection || 0) + 1;
         this.selectedBook = null;
         this.editingBookId = null;
 
@@ -761,20 +729,28 @@ class App {
         const item = this.books.find(candidate => candidate.id === itemId);
         if (!item) return;
 
-        this.editingBookId = itemId;
+        const request = this.editRequest = {catalog:catalogClient.catalogIdentity};
+        const generation = catalogClient.generation;
+        const current = () => this.editRequest === request && catalogClient.generation === generation;
         this.pendingEditCoverFile = null;
         this.pendingCoverFile = null;
         this.pendingCoverRemoval = false;
+        this.pendingImportedCoverPathEdit = null;
 
-        let metadata = {};
+        let metadata;
         try {
             const response = await catalogClient.fetch(`${API_BASE}/items/${itemId}/metadata`);
-            if (response.ok) metadata = await response.json();
-        } catch (error) {
-            console.error('Failed to load type-specific metadata:', error);
+            if (!response.ok) throw new Error('Item metadata unavailable');
+            metadata = await response.json();
+        } catch {
+            if (current()) alert('Az adatok nem tölthetők be szerkesztéshez. Próbáld újra.');
+            return;
         }
-
-        const itemData = { ...item, ...metadata };
+        if (!current()) return;
+        this.editingBookId = itemId;
+        const itemData = { ...metadata, ...item };
+        // A movie can store the original title independently in both sources.
+        if (item.media_type === 'movie') itemData.original_title = metadata.original_title ?? item.original_title;
         const tabs = this.getTabsForMediaType(item.media_type);
         const tabButtons = tabs.map((tab, index) =>
             `<button type="button" class="tab-button ${index === 0 ? 'active' : ''}"
@@ -845,7 +821,18 @@ class App {
                 </div>
             </div>
         `;
-        await this.loadContributorsForEdit(itemId);
+        const form = container.querySelector('#edit-item-form');
+        const submit = container.querySelector('[data-edit-save]');
+        submit.disabled = true;
+        form.initialValues = new FormData(form);
+        form.initialCovers = item.covers;
+        form.querySelector('input[name="title"]').focus({preventScroll:true});
+        try {
+            await this.loadContributorsForEdit(itemId);
+            if (current()) submit.disabled = false;
+        } catch {
+            if (current()) alert('A közreműködők nem tölthetők be. Zárd be és nyisd meg újra az adatlapot.');
+        }
     }
 
     startEditBook(bookId) {
@@ -1115,7 +1102,7 @@ class App {
         if (!overlay) {
             overlay = document.createElement('div');
             overlay.className = 'modal-overlay';
-            overlay.onclick = () => this.hideForm();
+            overlay.onclick = () => this.handleBackNavigation();
             document.body.appendChild(overlay);
         }
 
@@ -1138,7 +1125,7 @@ class App {
             if (current.parentElement === document.body) break;
         }
         this.modalKeyHandler = event => {
-            if (event.key !== 'Tab' || !container.classList.contains('active')) return;
+            if (event.key !== 'Tab' || !container.classList.contains('active') || !container.contains(event.target)) return;
             const targets = [...container.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href]')].filter(element => element.getClientRects().length && !element.closest('[hidden], [inert]'));
             if (!targets.length) return;
             const index = targets.indexOf(document.activeElement);
@@ -1159,9 +1146,23 @@ class App {
     }
 
     setCatalogVisible(visible) {
+        const draft = document.getElementById('edit-item-form');
+        if (this.editRequest && (catalogClient.state === 'disconnected' ||
+                (visible && (!this.editRequest.catalog || this.editRequest.catalog !== catalogClient.catalogIdentity)))) {
+            this.hideForm();
+        }
         // The connection panel must stay interactive while the catalog is
         // hidden. Preserve the photo draft/receipt and restore its guard later.
         if (!visible) {
+            window.CoverViewer?.close();
+            if (!draft && (this.sheetRequest || this.editRequest)) this.hideForm();
+            if (draft?.isConnected && draft.dataset.saving && !draft.dataset.enrichmentStale) {
+                draft.dataset.enrichmentStale = 'true';
+                const warning = document.createElement('p');
+                warning.setAttribute('role','alert');
+                warning.textContent = 'A mentés eredménye bizonytalan. Másold ki a módosításaidat, majd nyisd meg újra a tételt.';
+                draft.prepend(warning);
+            }
             this.releaseModalFocus(false);
             document.body.classList.remove('catalog-panel-open');
         }
@@ -1361,7 +1362,10 @@ class App {
         const changedRoles = new Set(fields.filter(field => roleAliases[field]).map(field => roleAliases[field]));
         for (const input of form.querySelectorAll('[name]')) {
             const field = input.name.replace(/^meta_/, '');
-            if (fields.includes(field)) input.value = item[field] ?? '';
+            if (fields.includes(field)) {
+                input.value = item[field] ?? '';
+                form.initialValues?.set(input.name,input.value);
+            }
         }
         if (changedRoles.size) {
             const response = await catalogClient.fetch(`${API_BASE}/items/${item.id}/people`);
@@ -2542,7 +2546,7 @@ class App {
             { id: 'personal', label: 'Personal' },
             { id: 'plot-notes', label: 'Plot & Notes' },
             { id: 'covers', label: 'Covers' },
-            { id: 'links', label: 'Links' }
+            { id: 'links', label: 'Linkek' }
         ];
 
         // Type-specific tabs
@@ -2554,7 +2558,7 @@ class App {
                 { id: 'credits', label: 'Credits' },
                 { id: 'plot-notes', label: 'Plot & Notes' },
                 { id: 'covers', label: 'Covers' },
-                { id: 'links', label: 'Links' }
+                { id: 'links', label: 'Linkek' }
             ],
             'comic': [
                 { id: 'main', label: 'Main' },
@@ -2563,7 +2567,7 @@ class App {
                 { id: 'credits', label: 'Credits' },
                 { id: 'plot-notes', label: 'Plot & Notes' },
                 { id: 'covers', label: 'Covers' },
-                { id: 'links', label: 'Links' }
+                { id: 'links', label: 'Linkek' }
             ],
             'movie': [
                 { id: 'main', label: 'Main' },
@@ -2572,7 +2576,7 @@ class App {
                 { id: 'credits', label: 'Cast & Crew' },
                 { id: 'plot-notes', label: 'Plot & Notes' },
                 { id: 'covers', label: 'Covers' },
-                { id: 'links', label: 'Links' }
+                { id: 'links', label: 'Linkek' }
             ],
             'game': [
                 { id: 'main', label: 'Main' },
@@ -2581,7 +2585,7 @@ class App {
                 { id: 'credits', label: 'Credits' },
                 { id: 'plot-notes', label: 'Plot & Notes' },
                 { id: 'covers', label: 'Covers' },
-                { id: 'links', label: 'Links' }
+                { id: 'links', label: 'Linkek' }
             ],
             'music': [
                 { id: 'main', label: 'Main' },
@@ -2590,7 +2594,7 @@ class App {
                 { id: 'credits', label: 'Artists & Credits' },
                 { id: 'plot-notes', label: 'Notes' },
                 { id: 'covers', label: 'Covers' },
-                { id: 'links', label: 'Links' }
+                { id: 'links', label: 'Linkek' }
             ],
             'board_game': [
                 { id: 'main', label: 'Main' },
@@ -2599,7 +2603,7 @@ class App {
                 { id: 'credits', label: 'Designers & Artists' },
                 { id: 'plot-notes', label: 'Description & Notes' },
                 { id: 'covers', label: 'Covers' },
-                { id: 'links', label: 'Links' }
+                { id: 'links', label: 'Linkek' }
             ]
         };
 
@@ -2659,54 +2663,54 @@ class App {
         return `
             <div class="form-group">
                 <label>${titleLabel} *</label>
-                <input type="text" name="title" value="${this.escapeHtml(itemData.title || '')}" required>
+                <input type="text" name="title" value="${this.escapeHtml(itemData.title ?? '')}" required>
             </div>
 
             <div class="form-group">
                 <label>Subtitle</label>
-                <input type="text" name="subtitle" value="${this.escapeHtml(itemData.subtitle || '')}">
+                <input type="text" name="subtitle" value="${this.escapeHtml(itemData.subtitle ?? '')}">
             </div>
             <div class="form-group">
                 <label>${identifierLabels[mediaType] || 'Identifier'}</label>
-                <input type="text" name="isbn" value="${this.escapeHtml(itemData.isbn || '')}">
+                <input type="text" name="isbn" value="${this.escapeHtml(itemData.isbn ?? '')}">
             </div>
             <div class="form-group">
                 <label>${yearLabel}</label>
-                <input type="number" name="publication_year" value="${this.escapeHtml(itemData.publication_year || '')}">
+                <input type="number" name="publication_year" value="${this.escapeHtml(itemData.publication_year ?? '')}">
             </div>
             <div class="form-group">
                 <label>${mediaType === 'movie' ? 'Studio' : mediaType === 'music' ? 'Label' : 'Publisher'}</label>
-                <input type="text" name="publisher" value="${this.escapeHtml(itemData.publisher || '')}">
+                <input type="text" name="publisher" value="${this.escapeHtml(itemData.publisher ?? '')}">
             </div>
             <div class="form-group">
                 <label>Language</label>
-                <input type="text" name="language" value="${this.escapeHtml(itemData.language || '')}">
+                <input type="text" name="language" value="${this.escapeHtml(itemData.language ?? '')}">
             </div>
             <div class="form-group">
                 <label>Country</label>
-                <input type="text" name="country" value="${this.escapeHtml(itemData.country || '')}">
+                <input type="text" name="country" value="${this.escapeHtml(itemData.country ?? '')}">
             </div>
             <div class="form-group">
                 <label>Format</label>
-                <input type="text" name="format" placeholder="${this.getFormatPlaceholder(mediaType)}" value="${this.escapeHtml(itemData.format || '')}">
+                <input type="text" name="format" placeholder="${this.getFormatPlaceholder(mediaType)}" value="${this.escapeHtml(itemData.format ?? '')}">
             </div>
             <div class="form-group">
                 <label>Series / Franchise / Product Line</label>
-                <input type="text" name="series" value="${this.escapeHtml(itemData.series || '')}">
+                <input type="text" name="series" value="${this.escapeHtml(itemData.series ?? '')}">
             </div>
             <div class="form-group">
                 <label>Edition / Release Variant</label>
-                <input type="text" name="edition" value="${this.escapeHtml(itemData.edition || '')}">
+                <input type="text" name="edition" value="${this.escapeHtml(itemData.edition ?? '')}">
             </div>
             ${mediaType === 'book' || mediaType === 'comic' ? `
             <div class="form-group">
                 <label>Page Count</label>
-                <input type="number" name="pages" value="${this.escapeHtml(itemData.pages || '')}">
+                <input type="number" name="pages" value="${this.escapeHtml(itemData.pages ?? '')}">
             </div>
             ` : ''}
             <div class="form-group">
                 <label>Genre</label>
-                <input type="text" name="genre" value="${this.escapeHtml(itemData.genre || '')}">
+                <input type="text" name="genre" value="${this.escapeHtml(itemData.genre ?? '')}">
             </div>
             <div class="form-group">
                 <label>Collection Status</label>
@@ -2717,11 +2721,11 @@ class App {
             </div>
             <div class="form-group">
                 <label>Location</label>
-                <input type="text" name="location" value="${this.escapeHtml(itemData.location || '')}">
+                <input type="text" name="location" value="${this.escapeHtml(itemData.location ?? '')}">
             </div>
             <div class="form-group">
                 <label>Quantity</label>
-                <input type="number" name="quantity" value="${this.escapeHtml(itemData.quantity || '')}">
+                <input type="number" name="quantity" value="${this.escapeHtml(itemData.quantity ?? '')}">
             </div>
         `;
     }
@@ -2742,47 +2746,47 @@ class App {
         return `
             <div class="form-group">
                 <label>Issue No.</label>
-                <input type="text" name="issue_no" value="${this.escapeHtml(itemData.issue_no || '')}">
+                <input type="text" name="issue_no" value="${this.escapeHtml(itemData.issue_no ?? '')}">
             </div>
             <div class="form-group">
                 <label>Printed By</label>
-                <input type="text" name="printed_by" value="${this.escapeHtml(itemData.printed_by || '')}">
+                <input type="text" name="printed_by" value="${this.escapeHtml(itemData.printed_by ?? '')}">
             </div>
             <div class="form-group">
                 <label>Width</label>
-                <input type="text" name="width" placeholder="e.g., 8.5 in" value="${this.escapeHtml(itemData.width || '')}">
+                <input type="text" name="width" placeholder="e.g., 8.5 in" value="${this.escapeHtml(itemData.width ?? '')}">
             </div>
             <div class="form-group">
                 <label>Height</label>
-                <input type="text" name="height" placeholder="e.g., 11 in" value="${this.escapeHtml(itemData.height || '')}">
+                <input type="text" name="height" placeholder="e.g., 11 in" value="${this.escapeHtml(itemData.height ?? '')}">
             </div>
             <div class="form-group">
                 <label>Original Title</label>
-                <input type="text" name="original_title" value="${this.escapeHtml(itemData.original_title || '')}">
+                <input type="text" name="original_title" value="${this.escapeHtml(itemData.original_title ?? '')}">
             </div>
             <div class="form-group">
                 <label>Original Subtitle</label>
-                <input type="text" name="original_subtitle" value="${this.escapeHtml(itemData.original_subtitle || '')}">
+                <input type="text" name="original_subtitle" value="${this.escapeHtml(itemData.original_subtitle ?? '')}">
             </div>
             <div class="form-group">
                 <label>Original Publisher</label>
-                <input type="text" name="original_publisher" value="${this.escapeHtml(itemData.original_publisher || '')}">
+                <input type="text" name="original_publisher" value="${this.escapeHtml(itemData.original_publisher ?? '')}">
             </div>
             <div class="form-group">
                 <label>Original Publish Date</label>
-                <input type="date" name="original_publish_date" value="${this.escapeHtml(itemData.original_publish_date || '')}">
+                <input type="date" name="original_publish_date" value="${this.escapeHtml(itemData.original_publish_date ?? '')}">
             </div>
             <div class="form-group">
                 <label>Original Country</label>
-                <input type="text" name="original_country" value="${this.escapeHtml(itemData.original_country || '')}">
+                <input type="text" name="original_country" value="${this.escapeHtml(itemData.original_country ?? '')}">
             </div>
             <div class="form-group">
                 <label>Original Language</label>
-                <input type="text" name="original_language" value="${this.escapeHtml(itemData.original_language || '')}">
+                <input type="text" name="original_language" value="${this.escapeHtml(itemData.original_language ?? '')}">
             </div>
             <div class="form-group">
                 <label>Extras</label>
-                <textarea name="extras" rows="3">${this.escapeHtml(itemData.extras || '')}</textarea>
+                <textarea name="extras" rows="3">${this.escapeHtml(itemData.extras ?? '')}</textarea>
             </div>
             <h3>Audiobook Edition</h3>
             <div class="form-group">
@@ -2793,15 +2797,15 @@ class App {
             </div>
             <div class="form-group">
                 <label>Audio Files / Parts</label>
-                <textarea name="meta_audio_files" rows="3" placeholder="JSON or a descriptive list of files/parts">${this.escapeHtml(itemData.audio_files || '')}</textarea>
+                <textarea name="meta_audio_files" rows="3" placeholder="JSON or a descriptive list of files/parts">${this.escapeHtml(itemData.audio_files ?? '')}</textarea>
             </div>
             <div class="form-group">
                 <label>Duration (seconds)</label>
-                <input type="number" name="meta_duration_seconds" min="0" value="${this.escapeHtml(itemData.duration_seconds || '')}">
+                <input type="number" name="meta_duration_seconds" min="0" value="${this.escapeHtml(itemData.duration_seconds ?? '')}">
             </div>
             <div class="form-group">
                 <label>Original Publish Year</label>
-                <input type="number" name="meta_original_publish_year" value="${this.escapeHtml(itemData.original_publish_year || '')}">
+                <input type="number" name="meta_original_publish_year" value="${this.escapeHtml(itemData.original_publish_year ?? '')}">
             </div>
         `;
     }
@@ -2810,21 +2814,21 @@ class App {
         return `
             <div class="form-group">
                 <label>Issue/Volume Number</label>
-                <input type="text" name="issue_no" value="${this.escapeHtml(itemData.issue_no || '')}">
+                <input type="text" name="issue_no" value="${this.escapeHtml(itemData.issue_no ?? '')}">
             </div>
             <div class="form-group">
                 <label>Story Arc</label>
-                <input type="text" name="original_title" placeholder="e.g., The Dark Phoenix Saga" value="${this.escapeHtml(itemData.original_title || '')}">
+                <input type="text" name="original_title" placeholder="e.g., The Dark Phoenix Saga" value="${this.escapeHtml(itemData.original_title ?? '')}">
             </div>
             <h3>Comic / Manga Metadata</h3>
-            <div class="form-group"><label>Barcode</label><input type="text" name="meta_barcode" value="${this.escapeHtml(itemData.barcode || '')}"></div>
-            <div class="form-group"><label>Series Group</label><input type="text" name="meta_series_group" value="${this.escapeHtml(itemData.series_group || '')}"></div>
-            <div class="form-group"><label>Release Year</label><input type="number" name="meta_release_year" value="${this.escapeHtml(itemData.release_year || '')}"></div>
+            <div class="form-group"><label>Barcode</label><input type="text" name="meta_barcode" value="${this.escapeHtml(itemData.barcode ?? '')}"></div>
+            <div class="form-group"><label>Series Group</label><input type="text" name="meta_series_group" value="${this.escapeHtml(itemData.series_group ?? '')}"></div>
+            <div class="form-group"><label>Release Year</label><input type="number" name="meta_release_year" value="${this.escapeHtml(itemData.release_year ?? '')}"></div>
             <div class="form-group"><label><input type="checkbox" name="meta_tpb" ${this.isTruthyMetadata(itemData.tpb) ? 'checked' : ''}> Trade Paperback / Collected Edition</label></div>
             <div class="form-group"><label><input type="checkbox" name="meta_wraparound_cover" ${this.isTruthyMetadata(itemData.wraparound_cover) ? 'checked' : ''}> Wraparound Cover</label></div>
             <div class="form-group"><label><input type="checkbox" name="meta_is_key_comic" ${this.isTruthyMetadata(itemData.is_key_comic) ? 'checked' : ''}> Key Comic</label></div>
-            <div class="form-group"><label>Key Category</label><input type="text" name="meta_key_category" value="${this.escapeHtml(itemData.key_category || '')}"></div>
-            <div class="form-group"><label>Grade</label><input type="text" name="meta_grade" value="${this.escapeHtml(itemData.grade || '')}"></div>
+            <div class="form-group"><label>Key Category</label><input type="text" name="meta_key_category" value="${this.escapeHtml(itemData.key_category ?? '')}"></div>
+            <div class="form-group"><label>Grade</label><input type="text" name="meta_grade" value="${this.escapeHtml(itemData.grade ?? '')}"></div>
             <div class="form-group"><label><input type="checkbox" name="meta_slabbed" ${this.isTruthyMetadata(itemData.slabbed) ? 'checked' : ''}> Slabbed / Encapsulated</label></div>
         `;
     }
@@ -2833,45 +2837,45 @@ class App {
         return `
             <div class="form-group">
                 <label>Original Title</label>
-                <input type="text" name="meta_original_title" value="${this.escapeHtml(itemData.original_title || '')}">
+                <input type="text" name="meta_original_title" value="${this.escapeHtml(itemData.original_title ?? '')}">
             </div>
             <div class="form-group">
                 <label>Runtime (minutes)</label>
-                <input type="number" name="meta_runtime" min="0" value="${this.escapeHtml(itemData.runtime || '')}">
+                <input type="number" name="meta_runtime" min="0" value="${this.escapeHtml(itemData.runtime ?? '')}">
             </div>
             <div class="form-group">
                 <label>IMDb URL</label>
-                <input type="url" name="meta_imdb_url" value="${this.escapeHtml(itemData.imdb_url || '')}">
+                <input type="url" name="meta_imdb_url" value="${this.escapeHtml(itemData.imdb_url ?? '')}">
             </div>
             <div class="form-group">
                 <label>IMDb Rating</label>
-                <input type="number" name="meta_imdb_rating" min="0" max="10" step="0.1" value="${this.escapeHtml(itemData.imdb_rating || '')}">
+                <input type="number" name="meta_imdb_rating" min="0" max="10" step="0.1" value="${this.escapeHtml(itemData.imdb_rating ?? '')}">
             </div>
             <div class="form-group">
                 <label>IMDb Votes</label>
-                <input type="number" name="meta_imdb_votes" min="0" value="${this.escapeHtml(itemData.imdb_votes || '')}">
+                <input type="number" name="meta_imdb_votes" min="0" value="${this.escapeHtml(itemData.imdb_votes ?? '')}">
             </div>
             <div class="form-group">
                 <label>TMDb ID</label>
-                <input type="text" name="meta_tmdb_id" value="${this.escapeHtml(itemData.tmdb_id || '')}">
+                <input type="text" name="meta_tmdb_id" value="${this.escapeHtml(itemData.tmdb_id ?? '')}">
             </div>
-            <div class="form-group"><label>Theatrical Release Year</label><input type="number" name="meta_release_year" value="${this.escapeHtml(itemData.release_year || '')}"></div>
-            <div class="form-group"><label>DVD / Home Release Year</label><input type="number" name="meta_dvd_release_year" value="${this.escapeHtml(itemData.dvd_release_year || '')}"></div>
+            <div class="form-group"><label>Theatrical Release Year</label><input type="number" name="meta_release_year" value="${this.escapeHtml(itemData.release_year ?? '')}"></div>
+            <div class="form-group"><label>DVD / Home Release Year</label><input type="number" name="meta_dvd_release_year" value="${this.escapeHtml(itemData.dvd_release_year ?? '')}"></div>
             <div class="form-group">
                 <label>Audience Rating</label>
-                <input type="text" name="meta_audience_rating" placeholder="e.g., PG-13" value="${this.escapeHtml(itemData.audience_rating || '')}">
+                <input type="text" name="meta_audience_rating" placeholder="e.g., PG-13" value="${this.escapeHtml(itemData.audience_rating ?? '')}">
             </div>
-            <div class="form-group"><label>Screen Ratio</label><input type="text" name="meta_screen_ratio" placeholder="e.g., 2.39:1" value="${this.escapeHtml(itemData.screen_ratio || '')}"></div>
-            <div class="form-group"><label>Color</label><input type="text" name="meta_color" placeholder="e.g., Color, Black & White" value="${this.escapeHtml(itemData.color || '')}"></div>
-            <div class="form-group"><label>HDR</label><input type="text" name="meta_hdr" placeholder="e.g., HDR10, Dolby Vision" value="${this.escapeHtml(itemData.hdr || '')}"></div>
-            <div class="form-group"><label>Disc Count</label><input type="number" name="meta_nr_discs" min="0" value="${this.escapeHtml(itemData.nr_discs || '')}"></div>
-            <div class="form-group"><label>Studio</label><input type="text" name="meta_studio" value="${this.escapeHtml(itemData.studio || '')}"></div>
+            <div class="form-group"><label>Screen Ratio</label><input type="text" name="meta_screen_ratio" placeholder="e.g., 2.39:1" value="${this.escapeHtml(itemData.screen_ratio ?? '')}"></div>
+            <div class="form-group"><label>Color</label><input type="text" name="meta_color" placeholder="e.g., Color, Black & White" value="${this.escapeHtml(itemData.color ?? '')}"></div>
+            <div class="form-group"><label>HDR</label><input type="text" name="meta_hdr" placeholder="e.g., HDR10, Dolby Vision" value="${this.escapeHtml(itemData.hdr ?? '')}"></div>
+            <div class="form-group"><label>Disc Count</label><input type="number" name="meta_nr_discs" min="0" value="${this.escapeHtml(itemData.nr_discs ?? '')}"></div>
+            <div class="form-group"><label>Studio</label><input type="text" name="meta_studio" value="${this.escapeHtml(itemData.studio ?? '')}"></div>
             <div class="form-group">
                 <label><input type="checkbox" name="meta_is_tv_series" ${this.isTruthyMetadata(itemData.is_tv_series) ? 'checked' : ''}> TV Series</label>
             </div>
             <div class="form-group">
                 <label>Episode Count</label>
-                <input type="number" name="meta_episode_count" min="0" value="${this.escapeHtml(itemData.episode_count || '')}">
+                <input type="number" name="meta_episode_count" min="0" value="${this.escapeHtml(itemData.episode_count ?? '')}">
             </div>
         `;
     }
@@ -2880,66 +2884,66 @@ class App {
         return `
             <div class="form-group">
                 <label>Platform</label>
-                <input type="text" name="meta_platform" placeholder="e.g., PlayStation 5, PC, Xbox" value="${this.escapeHtml(itemData.platform || '')}">
+                <input type="text" name="meta_platform" placeholder="e.g., PlayStation 5, PC, Xbox" value="${this.escapeHtml(itemData.platform ?? '')}">
             </div>
-            <div class="form-group"><label>CLZ Platform ID</label><input type="text" name="meta_clz_platform_id" value="${this.escapeHtml(itemData.clz_platform_id || '')}"></div>
+            <div class="form-group"><label>CLZ Platform ID</label><input type="text" name="meta_clz_platform_id" value="${this.escapeHtml(itemData.clz_platform_id ?? '')}"></div>
             <div class="form-group">
                 <label>Developer</label>
-                <input type="text" name="meta_developer" placeholder="e.g., Naughty Dog" value="${this.escapeHtml(itemData.developer || '')}">
+                <input type="text" name="meta_developer" placeholder="e.g., Naughty Dog" value="${this.escapeHtml(itemData.developer ?? '')}">
             </div>
             <div class="form-group">
                 <label>ESRB Rating</label>
-                <input type="text" name="meta_audience_rating" placeholder="e.g., E, T, M" value="${this.escapeHtml(itemData.audience_rating || '')}">
+                <input type="text" name="meta_audience_rating" placeholder="e.g., E, T, M" value="${this.escapeHtml(itemData.audience_rating ?? '')}">
             </div>
-            <div class="form-group"><label>Review Rating</label><input type="number" name="meta_review_rating" min="0" max="100" value="${this.escapeHtml(itemData.review_rating || '')}"></div>
-            <div class="form-group"><label>Disc Count</label><input type="number" name="meta_nr_disks" min="0" value="${this.escapeHtml(itemData.nr_disks || '')}"></div>
-            <div class="form-group"><label>Multiplayer</label><input type="text" name="meta_multiplayer" placeholder="e.g., 1–4 local, online co-op" value="${this.escapeHtml(itemData.multiplayer || '')}"></div>
+            <div class="form-group"><label>Review Rating</label><input type="number" name="meta_review_rating" min="0" max="100" value="${this.escapeHtml(itemData.review_rating ?? '')}"></div>
+            <div class="form-group"><label>Disc Count</label><input type="number" name="meta_nr_disks" min="0" value="${this.escapeHtml(itemData.nr_disks ?? '')}"></div>
+            <div class="form-group"><label>Multiplayer</label><input type="text" name="meta_multiplayer" placeholder="e.g., 1–4 local, online co-op" value="${this.escapeHtml(itemData.multiplayer ?? '')}"></div>
             <div class="form-group">
                 <label>Region</label>
-                <input type="text" name="meta_region" placeholder="e.g., NTSC-U, PAL, NTSC-J" value="${this.escapeHtml(itemData.region || '')}">
+                <input type="text" name="meta_region" placeholder="e.g., NTSC-U, PAL, NTSC-J" value="${this.escapeHtml(itemData.region ?? '')}">
             </div>
             <div class="form-group"><label><input type="checkbox" name="meta_is_hardware" ${this.isTruthyMetadata(itemData.is_hardware) ? 'checked' : ''}> Gaming Hardware</label></div>
-            <div class="form-group"><label>UPC</label><input type="text" name="meta_upc" value="${this.escapeHtml(itemData.upc || '')}"></div>
+            <div class="form-group"><label>UPC</label><input type="text" name="meta_upc" value="${this.escapeHtml(itemData.upc ?? '')}"></div>
             <div class="form-group"><label>Media Kind</label><select name="meta_media_kind"><option value="">Unspecified</option><option value="game" ${itemData.media_kind === 'game' ? 'selected' : ''}>Game</option><option value="hardware" ${itemData.media_kind === 'hardware' ? 'selected' : ''}>Hardware</option></select></div>
-            <div class="form-group"><label>Hardware Category</label><input type="text" name="meta_hardware_category" placeholder="e.g., Console, Controller" value="${this.escapeHtml(itemData.hardware_category || '')}"></div>
-            <div class="form-group"><label>Description</label><textarea name="meta_description" rows="4">${this.escapeHtml(itemData.description || '')}</textarea></div>
+            <div class="form-group"><label>Hardware Category</label><input type="text" name="meta_hardware_category" placeholder="e.g., Console, Controller" value="${this.escapeHtml(itemData.hardware_category ?? '')}"></div>
+            <div class="form-group"><label>Description</label><textarea name="meta_description" rows="4">${this.escapeHtml(itemData.description ?? '')}</textarea></div>
         `;
     }
 
     getMusicDetailsTabContent(itemData = {}) {
         return `
-            <div class="form-group"><label>Album Artist</label><input type="text" name="meta_album_artist" value="${this.escapeHtml(itemData.album_artist || '')}"></div>
-            <div class="form-group"><label>Label</label><input type="text" name="meta_label" value="${this.escapeHtml(itemData.label || '')}"></div>
-            <div class="form-group"><label>Catalog Number</label><input type="text" name="meta_catalog_number" value="${this.escapeHtml(itemData.catalog_number || '')}"></div>
-            <div class="form-group"><label>Packaging</label><input type="text" name="meta_packaging" placeholder="e.g., Jewel Case, Gatefold" value="${this.escapeHtml(itemData.packaging || '')}"></div>
-            <div class="form-group"><label>Length (seconds)</label><input type="number" name="meta_length_seconds" min="0" value="${this.escapeHtml(itemData.length_seconds || '')}"></div>
-            <div class="form-group"><label>Disc Count</label><input type="number" name="meta_disc_count" min="1" value="${this.escapeHtml(itemData.disc_count || '')}"></div>
-            <div class="form-group"><label>Track Count</label><input type="number" name="meta_track_count" min="0" value="${this.escapeHtml(itemData.track_count || '')}"></div>
-            <div class="form-group"><label>Original Release Year</label><input type="number" name="meta_original_release_year" value="${this.escapeHtml(itemData.original_release_year || '')}"></div>
-            <div class="form-group"><label>Recording Year</label><input type="number" name="meta_recording_year" value="${this.escapeHtml(itemData.recording_year || '')}"></div>
+            <div class="form-group"><label>Album Artist</label><input type="text" name="meta_album_artist" value="${this.escapeHtml(itemData.album_artist ?? '')}"></div>
+            <div class="form-group"><label>Label</label><input type="text" name="meta_label" value="${this.escapeHtml(itemData.label ?? '')}"></div>
+            <div class="form-group"><label>Catalog Number</label><input type="text" name="meta_catalog_number" value="${this.escapeHtml(itemData.catalog_number ?? '')}"></div>
+            <div class="form-group"><label>Packaging</label><input type="text" name="meta_packaging" placeholder="e.g., Jewel Case, Gatefold" value="${this.escapeHtml(itemData.packaging ?? '')}"></div>
+            <div class="form-group"><label>Length (seconds)</label><input type="number" name="meta_length_seconds" min="0" value="${this.escapeHtml(itemData.length_seconds ?? '')}"></div>
+            <div class="form-group"><label>Disc Count</label><input type="number" name="meta_disc_count" min="1" value="${this.escapeHtml(itemData.disc_count ?? '')}"></div>
+            <div class="form-group"><label>Track Count</label><input type="number" name="meta_track_count" min="0" value="${this.escapeHtml(itemData.track_count ?? '')}"></div>
+            <div class="form-group"><label>Original Release Year</label><input type="number" name="meta_original_release_year" value="${this.escapeHtml(itemData.original_release_year ?? '')}"></div>
+            <div class="form-group"><label>Recording Year</label><input type="number" name="meta_recording_year" value="${this.escapeHtml(itemData.recording_year ?? '')}"></div>
             <div class="form-group"><label><input type="checkbox" name="meta_live" ${this.isTruthyMetadata(itemData.live) ? 'checked' : ''}> Live Recording</label></div>
-            <div class="form-group"><label>Sound</label><input type="text" name="meta_sound" placeholder="e.g., Stereo, Mono, 5.1" value="${this.escapeHtml(itemData.sound || '')}"></div>
-            <div class="form-group"><label>SPARS Code</label><input type="text" name="meta_spar_code" placeholder="e.g., AAD, ADD, DDD" value="${this.escapeHtml(itemData.spar_code || '')}"></div>
-            <div class="form-group"><label>Vinyl Color</label><input type="text" name="meta_vinyl_color" value="${this.escapeHtml(itemData.vinyl_color || '')}"></div>
-            <div class="form-group"><label>Vinyl Weight</label><input type="text" name="meta_vinyl_weight" placeholder="e.g., 180g" value="${this.escapeHtml(itemData.vinyl_weight || '')}"></div>
-            <div class="form-group"><label>RPM</label><input type="text" name="meta_rpm" placeholder="e.g., 33⅓" value="${this.escapeHtml(itemData.rpm || '')}"></div>
-            <div class="form-group"><label>UPC</label><input type="text" name="meta_upc" value="${this.escapeHtml(itemData.upc || '')}"></div>
-            <div class="form-group"><label>Track List (JSON)</label><textarea name="meta_tracks_json" rows="8" placeholder='[{"disc":1,"track":1,"title":"..."}]'>${this.escapeHtml(itemData.tracks_json || '')}</textarea></div>
+            <div class="form-group"><label>Sound</label><input type="text" name="meta_sound" placeholder="e.g., Stereo, Mono, 5.1" value="${this.escapeHtml(itemData.sound ?? '')}"></div>
+            <div class="form-group"><label>SPARS Code</label><input type="text" name="meta_spar_code" placeholder="e.g., AAD, ADD, DDD" value="${this.escapeHtml(itemData.spar_code ?? '')}"></div>
+            <div class="form-group"><label>Vinyl Color</label><input type="text" name="meta_vinyl_color" value="${this.escapeHtml(itemData.vinyl_color ?? '')}"></div>
+            <div class="form-group"><label>Vinyl Weight</label><input type="text" name="meta_vinyl_weight" placeholder="e.g., 180g" value="${this.escapeHtml(itemData.vinyl_weight ?? '')}"></div>
+            <div class="form-group"><label>RPM</label><input type="text" name="meta_rpm" placeholder="e.g., 33⅓" value="${this.escapeHtml(itemData.rpm ?? '')}"></div>
+            <div class="form-group"><label>UPC</label><input type="text" name="meta_upc" value="${this.escapeHtml(itemData.upc ?? '')}"></div>
+            <div class="form-group"><label>Track List (JSON)</label><textarea name="meta_tracks_json" rows="8" placeholder='[{"disc":1,"track":1,"title":"..."}]'>${this.escapeHtml(itemData.tracks_json ?? '')}</textarea></div>
         `;
     }
 
     getBoardGameDetailsTabContent(itemData = {}) {
         return `
-            <div class="form-group"><label>Minimum Players</label><input type="number" name="meta_min_players" min="1" value="${this.escapeHtml(itemData.min_players || '')}"></div>
-            <div class="form-group"><label>Maximum Players</label><input type="number" name="meta_max_players" min="1" value="${this.escapeHtml(itemData.max_players || '')}"></div>
-            <div class="form-group"><label>Minimum Play Time (minutes)</label><input type="number" name="meta_min_play_time" min="0" value="${this.escapeHtml(itemData.min_play_time || '')}"></div>
-            <div class="form-group"><label>Maximum Play Time (minutes)</label><input type="number" name="meta_max_play_time" min="0" value="${this.escapeHtml(itemData.max_play_time || '')}"></div>
-            <div class="form-group"><label>Minimum Age</label><input type="number" name="meta_minimum_age" min="0" value="${this.escapeHtml(itemData.minimum_age || '')}"></div>
-            <div class="form-group"><label>Complexity (1–5)</label><input type="number" name="meta_complexity" min="1" max="5" step="0.01" value="${this.escapeHtml(itemData.complexity || '')}"></div>
-            <div class="form-group"><label>Mechanics</label><input type="text" name="meta_mechanics" placeholder="e.g., Deck Building, Worker Placement" value="${this.escapeHtml(itemData.mechanics || '')}"></div>
-            <div class="form-group"><label>Categories</label><input type="text" name="meta_categories" value="${this.escapeHtml(itemData.categories || '')}"></div>
+            <div class="form-group"><label>Minimum Players</label><input type="number" name="meta_min_players" min="1" value="${this.escapeHtml(itemData.min_players ?? '')}"></div>
+            <div class="form-group"><label>Maximum Players</label><input type="number" name="meta_max_players" min="1" value="${this.escapeHtml(itemData.max_players ?? '')}"></div>
+            <div class="form-group"><label>Minimum Play Time (minutes)</label><input type="number" name="meta_min_play_time" min="0" value="${this.escapeHtml(itemData.min_play_time ?? '')}"></div>
+            <div class="form-group"><label>Maximum Play Time (minutes)</label><input type="number" name="meta_max_play_time" min="0" value="${this.escapeHtml(itemData.max_play_time ?? '')}"></div>
+            <div class="form-group"><label>Minimum Age</label><input type="number" name="meta_minimum_age" min="0" value="${this.escapeHtml(itemData.minimum_age ?? '')}"></div>
+            <div class="form-group"><label>Complexity (1–5)</label><input type="number" name="meta_complexity" min="1" max="5" step="0.01" value="${this.escapeHtml(itemData.complexity ?? '')}"></div>
+            <div class="form-group"><label>Mechanics</label><input type="text" name="meta_mechanics" placeholder="e.g., Deck Building, Worker Placement" value="${this.escapeHtml(itemData.mechanics ?? '')}"></div>
+            <div class="form-group"><label>Categories</label><input type="text" name="meta_categories" value="${this.escapeHtml(itemData.categories ?? '')}"></div>
             <div class="form-group"><label><input type="checkbox" name="meta_is_expansion" ${this.isTruthyMetadata(itemData.is_expansion) ? 'checked' : ''}> Expansion</label></div>
-            <div class="form-group"><label>Base Game</label><input type="text" name="meta_base_game" value="${this.escapeHtml(itemData.base_game || '')}"></div>
+            <div class="form-group"><label>Base Game</label><input type="text" name="meta_base_game" value="${this.escapeHtml(itemData.base_game ?? '')}"></div>
         `;
     }
 
@@ -2947,31 +2951,31 @@ class App {
         return `
             <div class="form-group">
                 <label>Owner</label>
-                <input type="text" name="owner" value="${this.escapeHtml(itemData.owner || '')}">
+                <input type="text" name="owner" value="${this.escapeHtml(itemData.owner ?? '')}">
             </div>
             <div class="form-group">
                 <label>Acquisition Date</label>
-                <input type="date" name="acquisition_date" value="${this.escapeHtml(itemData.acquisition_date || '')}">
+                <input type="date" name="acquisition_date" value="${this.escapeHtml(itemData.acquisition_date ?? '')}">
             </div>
             <div class="form-group">
                 <label>Store</label>
-                <input type="text" name="acquisition_source" placeholder="e.g., Library, Bookstore, Gift" value="${this.escapeHtml(itemData.acquisition_source || '')}">
+                <input type="text" name="acquisition_source" placeholder="e.g., Library, Bookstore, Gift" value="${this.escapeHtml(itemData.acquisition_source ?? '')}">
             </div>
             <div class="form-group">
                 <label>Condition</label>
-                <input type="text" name="condition" placeholder="e.g., New, Good, Worn" value="${this.escapeHtml(itemData.condition || '')}">
+                <input type="text" name="condition" placeholder="e.g., New, Good, Worn" value="${this.escapeHtml(itemData.condition ?? '')}">
             </div>
             <div class="form-group">
                 <label>Signed By</label>
-                <input type="text" name="signed_by" value="${this.escapeHtml(itemData.signed_by || '')}">
+                <input type="text" name="signed_by" value="${this.escapeHtml(itemData.signed_by ?? '')}">
             </div>
             <div class="form-group">
                 <label>Purchase Price</label>
-                <input type="text" name="acquisition_price" placeholder="e.g., $19.99" value="${this.escapeHtml(itemData.acquisition_price || '')}">
+                <input type="text" name="acquisition_price" placeholder="e.g., $19.99" value="${this.escapeHtml(itemData.acquisition_price ?? '')}">
             </div>
             <div class="form-group">
                 <label>Current Value</label>
-                <input type="text" name="current_value" placeholder="e.g., $25.00" value="${this.escapeHtml(itemData.current_value || '')}">
+                <input type="text" name="current_value" placeholder="e.g., $25.00" value="${this.escapeHtml(itemData.current_value ?? '')}">
             </div>
             <div class="form-group">
                 <label>Read/Watched/Played</label>
@@ -2982,15 +2986,15 @@ class App {
             </div>
             <div class="form-group">
                 <label>Reading / Viewing / Play Dates</label>
-                <textarea name="reading_dates" rows="2" placeholder='["2026-07-31"]'>${this.escapeHtml(itemData.reading_dates || '')}</textarea>
+                <textarea name="reading_dates" rows="2" placeholder='["2026-07-31"]'>${this.escapeHtml(itemData.reading_dates ?? '')}</textarea>
             </div>
             <div class="form-group">
                 <label>Tags</label>
-                <input type="text" name="tags" placeholder="Comma-separated tags" value="${this.escapeHtml(itemData.tags || '')}">
+                <input type="text" name="tags" placeholder="Comma-separated tags" value="${this.escapeHtml(itemData.tags ?? '')}">
             </div>
             <div class="form-group">
                 <label>Subjects</label>
-                <input type="text" name="subjects" placeholder="e.g., History, Science" value="${this.escapeHtml(itemData.subjects || '')}">
+                <input type="text" name="subjects" placeholder="e.g., History, Science" value="${this.escapeHtml(itemData.subjects ?? '')}">
             </div>
             <div class="form-group">
                 <label><input type="checkbox" name="rare" ${itemData.rare ? 'checked' : ''}> Rare / Collectible</label>
@@ -3004,7 +3008,7 @@ class App {
             <div id="item-contributors-section" class="book-authors-section"></div>
             <div class="form-group">
                 <label>Additional Characters / Credits (JSON)</label>
-                <textarea name="characters" rows="4" placeholder='[{"name":"Character","note":"..."}]'>${this.escapeHtml(itemData.characters || '')}</textarea>
+                <textarea name="characters" rows="4" placeholder='[{"name":"Character","note":"..."}]'>${this.escapeHtml(itemData.characters ?? '')}</textarea>
             </div>
         `;
     }
@@ -3118,9 +3122,11 @@ class App {
         if (!section) return;
         if (this.people.length === 0) await this.loadPeopleOnly();
 
+        if (!section.isConnected) return;
         const response = await catalogClient.fetch(`${API_BASE}/items/${itemId}/people`);
         if (!response.ok) throw new Error('Failed to load item contributors');
         const contributors = await response.json();
+        if (!section.isConnected || this.editingBookId !== itemId) return;
         this.originalContributorsForEdit = contributors.map(contributor => ({ ...contributor }));
         this.pendingContributorsForEdit = contributors.map(contributor => ({ ...contributor }));
         this.displayContributorsForEdit();
@@ -3185,16 +3191,19 @@ class App {
     }
 
     async syncContributorsForEdit(itemId) {
+        const request = this.editRequest;
         const originalById = new Map(this.originalContributorsForEdit.map(item => [item.id, item]));
         const pendingIds = new Set(this.pendingContributorsForEdit.filter(item => item.id != null).map(item => item.id));
 
         for (const [linkId] of originalById) {
+            if (this.editRequest !== request) return;
             if (!pendingIds.has(linkId)) {
                 const response = await catalogClient.fetch(`${API_BASE}/items/${itemId}/people-links/${linkId}`, { method: 'DELETE' });
                 if (!response.ok) throw new Error(`Failed to remove contributor link ${linkId}`);
             }
         }
         for (const contributor of this.pendingContributorsForEdit) {
+            if (this.editRequest !== request) return;
             const original = originalById.get(contributor.id);
             if (original && original.role_type === contributor.role_type &&
                 (original.character_name || null) === (contributor.character_name || null)) continue;
@@ -3212,6 +3221,7 @@ class App {
             );
             if (!response.ok) throw new Error(`Failed to save contributor ${contributor.person_id}`);
         }
+        if (this.editRequest !== request) return;
         this.originalContributorsForEdit = [];
         this.pendingContributorsForEdit = [];
     }
@@ -3221,48 +3231,57 @@ class App {
     }
 
     linksToTextarea(value) {
-        if (!value) return '';
-        try {
-            const parsed = typeof value === 'string' ? JSON.parse(value) : value;
-            if (Array.isArray(parsed)) return parsed.join('\n');
-        } catch {
-            // Legacy plain text is shown as-is.
-        }
-        return String(value);
+        return window.ItemDetails.links(value).join('\n');
     }
 
     normalizeLinks(value) {
-        const text = String(value || '').trim();
-        if (!text) return null;
-        try {
-            const parsed = JSON.parse(text);
-            if (Array.isArray(parsed)) {
-                const validLinks = parsed.filter(link => /^https?:\/\//i.test(String(link)));
-                return validLinks.length ? JSON.stringify(validLinks) : null;
-            }
-        } catch {
-            // Newline-separated input is normalized below.
+        const rows = window.ItemDetails.links(value);
+        return rows.length ? JSON.stringify(rows) : null;
+    }
+
+    refreshItemLinks(input) {
+        const list = input.parentElement.querySelector('[data-link-preview]');
+        list.innerHTML = window.ItemDetails.linkList(window.ItemDetails.links(input.value),true);
+    }
+
+    removeItemLink(index) {
+        const input = document.querySelector('#links-tab textarea[name="links"]');
+        const rows = window.ItemDetails.links(input.value);
+        rows.splice(index,1);
+        input.value = rows.join('\n');
+        this.refreshItemLinks(input);
+        input.focus();
+    }
+
+    validateItemLinks(form) {
+        const input = form.querySelector('#links-tab textarea[name="links"]');
+        if (!input) return true;
+        const previous = new Set(window.ItemDetails.links(input.defaultValue));
+        const invalid = window.ItemDetails.links(input.value).some(row =>
+            !previous.has(row) && !window.ItemDetails.external(row));
+        if (invalid) {
+            form.closest('.form-container').querySelector('.tab-button[onclick*="links"]').click();
+            input.focus();
+            input.setCustomValidity('Az új hivatkozás teljes http:// vagy https:// cím legyen.');
+            input.reportValidity();
+            input.setCustomValidity('');
         }
-        const links = text
-            .split(/\r?\n|,\s*(?=https?:\/\/)/)
-            .map(link => link.trim())
-            .filter(link => /^https?:\/\//i.test(link));
-        return links.length ? JSON.stringify(links) : null;
+        return !invalid;
     }
 
     getPlotNotesTabContent(itemData) {
         return `
             <div class="form-group">
                 <label>My Rating</label>
-                <input type="number" name="rating" min="0" max="10" value="${this.escapeHtml(itemData.rating || '')}">
+                <input type="number" name="rating" min="0" max="10" value="${this.escapeHtml(itemData.rating ?? '')}">
             </div>
             <div class="form-group">
                 <label>Plot/Synopsis</label>
-                <textarea name="plot" rows="5">${this.escapeHtml(itemData.plot || '')}</textarea>
+                <textarea name="plot" rows="5">${this.escapeHtml(itemData.plot ?? '')}</textarea>
             </div>
             <div class="form-group">
                 <label>Notes</label>
-                <textarea name="notes" rows="5">${this.escapeHtml(itemData.notes || '')}</textarea>
+                <textarea name="notes" rows="5">${this.escapeHtml(itemData.notes ?? '')}</textarea>
             </div>
         `;
     }
@@ -3279,10 +3298,12 @@ class App {
     }
 
     getLinksTabContent(itemData) {
-        return `
-            <p class="help-text">Enter one HTTP(S) URL per line. Existing JSON arrays are also accepted.</p>
-            <textarea name="links" rows="6" placeholder="https://example.com/item">${this.escapeHtml(this.linksToTextarea(itemData.links))}</textarea>
-        `;
+        return `<div class="link-editor">
+            <label for="item-links">Hivatkozások</label>
+            <p id="link-help">Soronként egy teljes HTTP- vagy HTTPS-címet adj meg. A korábbi bejegyzéseket is megtartjuk.</p>
+            <textarea id="item-links" aria-describedby="link-help" name="links" rows="4" placeholder="https://example.com/item" oninput="app.refreshItemLinks(this)">${this.escapeHtml(this.linksToTextarea(itemData.links))}</textarea>
+            <div data-link-preview>${window.ItemDetails.linkList(window.ItemDetails.links(itemData.links),true)}</div>
+        </div>`;
     }
 
     handleNewItemCoverUpload(event) {
@@ -3310,6 +3331,7 @@ class App {
     }
 
     async saveItem(form, mediaType) {
+        if (!this.validateItemLinks(form)) return;
         const data = new FormData(form);
         const itemData = {
             media_type: mediaType,
@@ -3856,6 +3878,8 @@ class App {
     }
 
     async updateBook(bookId, form) {
+        if (form.initialValues && form.closest('.form-container').querySelector('[data-edit-save]').disabled) return;
+        if (!this.validateItemLinks(form)) return;
         if (form.dataset.enrichmentStale) {
             alert('Copy any unsaved edits, then cancel and reopen the editor before saving. The last metadata update could not be verified.');
             return;
@@ -3921,16 +3945,45 @@ class App {
             rare: rareCheckbox ? rareCheckbox.checked : (existingItem?.rare ?? false)
         };
 
-        // Handle cover changes
-        if (this.pendingCoverRemoval) {
-            bookData.covers = null;
+        // Send only intentional edits. An unrelated save must not overwrite
+        // imported values, newer catalog data or links in an older format.
+        if (form.initialValues) {
+            for (const key of Object.keys(bookData)) {
+                if (data.get(key) === form.initialValues.get(key)) delete bookData[key];
+            }
+            for (const key of Object.keys(typeMetadata)) {
+                const name = 'meta_' + key;
+                if (data.get(name) === form.initialValues.get(name)) delete typeMetadata[key];
+            }
         }
-
-        if (this.pendingImportedCoverPathEdit) {
-            bookData.covers = JSON.stringify([this.pendingImportedCoverPathEdit]);
-            this.pendingCoverRemoval = false;
+        if (this.pendingCoverRemoval || this.pendingImportedCoverPathEdit) {
+            if (catalogClient.info?.cover_list_guard !== 1) {
+                alert('A borítólista módosításához frissíteni kell a szervert.');
+                return;
+            }
+            const raw = form.initialCovers ?? null;
+            let covers;
+            try { covers = JSON.parse(raw || '[]'); } catch { covers = null; }
+            if (!Array.isArray(covers)) return alert('A jelenlegi képlista nem módosítható.');
+            if (this.pendingImportedCoverPathEdit) {
+                covers.unshift(this.pendingImportedCoverPathEdit);
+            } else {
+                const first = window.CoverViewer.paths(covers)[0];
+                const index = covers.findIndex(row => (row?.path ?? row) === first);
+                if (index < 0 || !first) return alert('A borító nem azonosítható.');
+                covers.splice(index,1);
+            }
+            bookData.expected_covers = raw;
+            bookData.covers = JSON.stringify(covers);
         }
-
+        const generation = catalogClient.generation;
+        const current = () => form.isConnected && generation === catalogClient.generation && catalogClient.state === 'ready';
+        const submit = form.closest('.form-container')?.querySelector('[data-edit-save]');
+        if (submit) submit.disabled = true;
+        form.dataset.saving = 'true';
+        const editor = form.closest('.form-container');
+        editor.inert = true;
+        editor.setAttribute('aria-busy','true');
         try {
             const response = await catalogClient.fetch(`${API_BASE}/items/${bookId}`, {
                 method: 'PUT',
@@ -3938,6 +3991,11 @@ class App {
                 body: JSON.stringify(bookData)
             });
 
+            if (!current()) return;
+            if (response.status === 409 && 'expected_covers' in bookData) {
+                alert('A képlista időközben megváltozott. A mentés elmaradt. Nyisd meg újra az adatlapot.');
+                return;
+            }
             if (response.ok) {
                 if (Object.keys(typeMetadata).length > 0) {
                     const metadataResponse = await catalogClient.fetch(`${API_BASE}/items/${bookId}/metadata`, {
@@ -3950,6 +4008,7 @@ class App {
                     }
                 }
 
+                if (!current()) return;
                 // Upload pending cover if any
                 if (this.pendingEditCoverFile) {
                     console.log('Uploading pending cover for edited book');
@@ -3960,13 +4019,15 @@ class App {
                             method: 'POST',
                             body: formData
                         });
+                        if (!current()) return;
                         if (coverResponse.ok) {
                             console.log('Cover uploaded successfully for edited book');
                         } else {
-                            console.error('Failed to upload cover for edited book, status:', coverResponse.status);
+                            alert('Az adatokat mentettük, a kép feltöltése sikertelen. Ellenőrizd a képlistát.');
                         }
                     } catch (error) {
-                        console.error('Error uploading cover for edited book:', error);
+                        if (!current()) return;
+                        alert('A feltöltés eredménye bizonytalan. Ellenőrizd a képlistát.');
                     }
                     this.pendingEditCoverFile = null; // Clear pending cover
                 } else {
@@ -3982,36 +4043,46 @@ class App {
                     // Preserve the catalog-search-specific legacy book workflow.
                     await this.syncAuthorsForEdit(bookId);
                 }
-                this.hideForm();
+                if (!current()) return;
                 await this.loadBooks();
+                if (!current() || this.currentPage !== 'library') return;
                 // Find updated book and set it as selected to show detail view
                 this.selectedBook = this.books.find(b => b.id === bookId);
                 if (this.selectedBook) {
                     const metadataResponse = await catalogClient.fetch(`${API_BASE}/items/${bookId}/metadata`);
-                    this.selectedBook.type_metadata = metadataResponse.ok ? await metadataResponse.json() : {};
+                    const metadata = metadataResponse.ok ? await metadataResponse.json() : {};
+                    if (!current() || this.selectedBook?.id !== bookId) return;
+                    this.selectedBook.type_metadata = metadata;
                 }
-                this.editingBookId = null;
-                this.render('library');
-                // Load authors for the detail view
-                await this.loadBookAuthors(bookId);
+                this.hideForm();
+                await this.render('library');
+                if (generation === catalogClient.generation && this.selectedBook?.id === bookId) {
+                    await this.loadBookAuthors(bookId);
+                }
             } else {
                 alert('Error updating book');
             }
         } catch (error) {
             console.error('Error updating book:', error);
             alert('Error updating book');
+        } finally {
+            delete form.dataset.saving;
+            editor.inert = false;
+            editor.removeAttribute('aria-busy');
+            if (submit && current() && !form.dataset.enrichmentStale) submit.disabled = false;
         }
     }
 
     async deleteBook(bookId) {
-        if (!confirm('Are you sure you want to delete this book?')) return;
+        if (this.selectedBook?.id !== bookId || !confirm(`Végleg törlöd ezt a tételt?\n${this.selectedBook.title}`)) return;
+        const generation = catalogClient.generation;
 
         try {
             const response = await catalogClient.fetch(`${API_BASE}/items/${bookId}`, {
                 method: 'DELETE'
             });
 
-            console.log('Delete response status:', response.status, 'ok:', response.ok);
+            if (generation !== catalogClient.generation) return;
 
             if (response.status === 200 || response.status === 204) {
                 // Clear selected book and re-render library (which will loadBooks)
@@ -4132,9 +4203,15 @@ class App {
     }
 
     markCoverForRemoval() {
+        if (!confirm('Mentéskor leválasztod az első borítót? A többi kép megmarad.')) return;
         this.pendingCoverRemoval = true;
-        // Hide the current cover preview
-        document.getElementById('current-covers').innerHTML = '<p class="no-covers">Cover will be removed when you save the book.</p>';
+        document.getElementById('current-covers').innerHTML = '<p>Az első borító mentéskor lekerül az adatlapról.</p><button class="sheet-tool" type="button" onclick="app.undoCoverRemoval()">Visszavonás</button>';
+    }
+
+    undoCoverRemoval() {
+        this.pendingCoverRemoval = false;
+        const item = this.books.find(book => book.id === this.editingBookId);
+        if (item) document.getElementById('current-covers').innerHTML = this.renderCurrentCovers(item);
     }
 
     async removeCover(coverPath) {
@@ -4171,6 +4248,10 @@ class App {
     }
 
     hideForm() {
+        const closingEditor = Boolean(this.editRequest);
+        this.sheetRequest = null;
+        this.editRequest = null;
+        window.CoverViewer?.close();
         this.photoIntake?.close();
         this.photoReceipt?.close();
         const container = document.getElementById('book-form-container');
@@ -4192,6 +4273,7 @@ class App {
         this.searchEditBookId = null;
         this.pendingSearchApplyResult = null;
         this.editSearchSnapshot = null;
+        if (closingEditor && catalogClient.state === 'ready') this.syncLibraryPanels();
     }
 
     // ============== Book-Author Management ==============
@@ -4414,32 +4496,30 @@ class App {
         section.innerHTML = html;
     }
 
+    creditList(contributors) {
+        if (!contributors.length) return '';
+        const roles = {
+            author:'Szerző', editor:'Szerkesztő', translator:'Fordító', illustrator:'Illusztrátor',
+            cover_artist:'Borító', narrator:'Narrátor', photographer:'Fotós', writer:'Író',
+            artist:'Művész', actor:'Színész', director:'Rendező', producer:'Producer',
+            cinematographer:'Operatőr', musician:'Zenész', designer:'Tervező', programmer:'Programozó',
+            album_artist:'Előadó', composer:'Zeneszerző', conductor:'Karmester', songwriter:'Dalszerző',
+            engineer:'Hangmérnök', contributor:'Közreműködő', sound_music:'Hang és zene',
+            graphics_designer:'Grafikus', foreword:'Előszó', ghostwriter:'Szellemíró', penciller:'Rajzoló',
+            inker:'Kihúzó', colorist:'Színező', letterer:'Beíró', scripter:'Forgatókönyvíró',
+            plotter:'Történet', painter:'Festő', separator:'Színbontó', cover_penciller:'Borítórajz',
+            cover_inker:'Borítókihúzás', cover_colorist:'Borítószínezés', editor_in_chief:'Főszerkesztő'
+        };
+        return window.ItemDetails.section('Alkotók és közreműködők', contributors.map(row => {
+            const person = this.people.find(p => p.id === row.person_id);
+            const role = Object.hasOwn(roles,row.role_type) ? roles[row.role_type] : row.role_type;
+            return `<p><b>${this.escapeHtml(person?.name || 'Személy #' + row.person_id)}</b> · ${this.escapeHtml(role)}${row.character_name ? ' · ' + this.escapeHtml(row.character_name) : ''}</p>`;
+        }).join(''));
+    }
+
     displayBookAuthorsReadOnlyPanel(bookId, bookPeople) {
-        // Read-only display for detail panel (same as above, but for panel section)
         const section = document.getElementById('book-authors-section-panel');
-        if (!section) return;
-
-        let html = '<div class="book-authors">';
-        html += '<h3>People & Credits</h3>';
-
-        if (bookPeople.length === 0) {
-            html += '<p class="empty-authors">No contributors assigned</p>';
-        } else {
-            html += '<div class="author-list">';
-            bookPeople.forEach(contributor => {
-                const person = this.people.find(p => p.id === contributor.person_id);
-                const personName = person ? person.name : `Person #${contributor.person_id}`;
-                const role = contributor.role_type.replaceAll('_', ' ');
-                const character = contributor.character_name
-                    ? ` · ${this.escapeHtml(contributor.character_name)}`
-                    : '';
-                html += `<div class="author-item"><span>${this.escapeHtml(personName)} — ${this.escapeHtml(role)}${character}</span></div>`;
-            });
-            html += '</div>';
-        }
-
-        html += '</div>';
-        section.innerHTML = html;
+        if (section) section.innerHTML = this.creditList(bookPeople);
     }
 
     showAddAuthorDropdown(bookId) {
@@ -4577,97 +4657,22 @@ class App {
 
 
     renderBookCover(book) {
-        let covers = [];
-        if (book.covers) {
-            if (typeof book.covers === 'string') {
-                if (book.covers.trim() === '') {
-                    // Empty string means no covers
-                    covers = [];
-                } else {
-                    try {
-                        const parsed = JSON.parse(book.covers);
-                        if (Array.isArray(parsed)) {
-                            covers = parsed;
-                        }
-                    } catch (e) {
-                        console.error('Error parsing covers:', e);
-                        covers = [];
-                    }
-                }
-            } else if (Array.isArray(book.covers)) {
-                covers = book.covers;
-            }
-        }
-
-        if (covers && covers.length > 0) {
-            const coverPath = covers[0];
-            // Skip absolute paths (not portable) - only use relative paths from media/covers/
-            if (coverPath.startsWith('C:') || coverPath.startsWith('/') || coverPath.startsWith('\\')) {
-                return '<div class="book-cover-placeholder">📖</div>';
-            }
-            return `<span class="catalog-cover-pending" aria-hidden="true">📖</span><img data-catalog-media="${this.escapeHtml(coverPath)}" alt="Book cover" class="book-cover" onerror="this.style.display='none'">`;
-        }
-        return '<div class="book-cover-placeholder">📖</div>';
+        return window.CoverViewer.cover(book);
     }
 
     renderBookCoverSmall(book) {
-        let covers = [];
-        if (book.covers && typeof book.covers === 'string' && book.covers.trim()) {
-            try {
-                const parsed = JSON.parse(book.covers);
-                if (Array.isArray(parsed) && parsed.length > 0 && typeof parsed[0] === 'string') {
-                    covers = parsed;
-                }
-            } catch (e) {
-                console.error('Error parsing covers:', book.covers, e);
-                covers = [];
-            }
-        }
-
-        if (covers && covers.length > 0) {
-            const coverPath = covers[0];
-            // Skip absolute paths (not portable) - only use relative paths from media/covers/
-            if (coverPath.startsWith('C:') || coverPath.startsWith('/') || coverPath.startsWith('\\')) {
-                return '<div class="book-card-cover-placeholder">📖</div>';
-            }
-            return `<span class="catalog-cover-pending" aria-hidden="true">📖</span><img data-catalog-media="${this.escapeHtml(coverPath)}" alt="Book cover" class="book-card-cover-img" onerror="this.style.display='none'">`;
-        }
-        return '<div class="book-card-cover-placeholder">📖</div>';
+        const [path] = window.CoverViewer.paths(book.covers);
+        return path ? `<span class="catalog-cover-pending" aria-hidden="true">📖</span><img data-catalog-media="${this.escapeHtml(path)}" alt="Borító" class="book-card-cover-img" onerror="this.style.display='none'">`
+            : '<div class="book-card-cover-placeholder">📖</div>';
     }
 
     renderCurrentCovers(book) {
-        let covers = [];
-        if (book.covers) {
-            if (typeof book.covers === 'string') {
-                if (book.covers.trim() === '') {
-                    // Empty string means no covers
-                    covers = [];
-                } else {
-                    try {
-                        const parsed = JSON.parse(book.covers);
-                        if (Array.isArray(parsed)) {
-                            covers = parsed;
-                        }
-                    } catch (e) {
-                        console.error('Error parsing covers:', e);
-                        covers = [];
-                    }
-                }
-            } else if (Array.isArray(book.covers)) {
-                covers = book.covers;
-            }
-        }
-
-        if (covers && covers.length > 0) {
-            return `
-                <h4>Current Cover</h4>
-                <div class="cover-preview">
-                    <img data-catalog-media="${this.escapeHtml(covers[0])}" alt="Book cover" class="cover-preview-img" onerror="this.style.display='none'">
-                    <button type="button" class="btn btn-danger btn-sm" onclick="app.markCoverForRemoval()">Remove</button>
-                </div>
-            `;
-        }
-        return '<p class="no-covers">No cover image uploaded yet.</p>';
+        const paths = window.CoverViewer.paths(book.covers);
+        if (!paths.length) return '<p class="no-covers">Nincs borító.</p>';
+        return `<div class="editor-covers"><div class="book-cover-section">${this.renderBookCover(book)}</div>
+            <p>${paths.length} kép · Az új feltöltés hozzáadódik a meglévő képekhez.</p>
+            <button type="button" class="sheet-tool" onclick="app.markCoverForRemoval()">Első borító leválasztása…</button>
+        </div>`;
     }
 
     getMediaTypeLabel(mediaType) {
@@ -4757,6 +4762,14 @@ class App {
     }
 
     handleBackNavigation() {
+        if (window.CoverViewer?.close()) return true;
+        const menu = document.getElementById('sheet-actions');
+        if (menu && !menu.hidden) {
+            const button = document.querySelector('[aria-controls=\"sheet-actions\"]');
+            this.toggleItemActions(button);
+            button.focus();
+            return true;
+        }
         if (this.photoIntake?.active) {
             this.hideForm();
             return true;
@@ -4764,6 +4777,7 @@ class App {
         if (window.catalogClient?.state !== 'ready') return false;
         const form = document.getElementById('book-form-container');
         if (form?.classList.contains('active')) {
+            if (form.querySelector('#edit-item-form[data-saving]')) return true;
             if (form.querySelector('form') && !window.confirm('Elveted az űrlap módosításait?')) return true;
             this.hideForm();
             return true;
@@ -4868,6 +4882,7 @@ class App {
     }
 
     syncLibraryPanels() {
+        if (this.modalInertState) return;
         if (this.currentPage !== 'library' || !document.querySelector('.library-page')) {
             document.body.classList.remove('catalog-panel-open');
             const header = document.getElementById('catalog-header'); if (header && !this.modalInertState) header.inert = false;
