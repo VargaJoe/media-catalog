@@ -12,7 +12,8 @@ from domain.clz_identity import ImportVolumeGroupConflict, import_volume_item_id
 from repositories.item_repository import ItemRepository
 from infrastructure.models import (Base, MediaItemModel, ItemMetadataModel, ItemPersonModel,
                                    EnrichmentProposalModel, PhotoSaveReceiptModel,
-                                   ItemImportOriginModel, ItemImportSnapshotModel, ItemImportVolumeMemberModel)
+                                   ItemImportOriginModel, ItemImportSnapshotModel, ItemImportVolumeMemberModel,
+                                   CoverAssetModel, CoverOperationModel)
 from infrastructure.game_library import GameLibraryMixin
 
 
@@ -330,6 +331,9 @@ class SQLiteItemRepository(GameLibraryMixin, ItemRepository):
     def create(self, item_data: MediaItemCreate, *,
                allowed_media_types: Optional[Collection[str]] = None) -> MediaItem:
         """Create a new book."""
+        if allowed_media_types is not None:
+            from infrastructure.cover_repository import require_scoped_cover_paths
+            require_scoped_cover_paths(item_data.covers)
         if item_data.source_identity is not None or item_data.game is not None or item_data.ownerships:
             return self.create_identified_game(item_data, allowed_media_types=allowed_media_types)
         if allowed_media_types is not None and item_data.media_type not in allowed_media_types:
@@ -548,7 +552,13 @@ class SQLiteItemRepository(GameLibraryMixin, ItemRepository):
                 raise PermissionError('Media type is outside the client permissions')
             self._check_game_type_change(db, model, update_data.get('media_type', model.media_type))
             if 'covers' in update_data:
+                if allowed_media_types is not None:
+                    from infrastructure.cover_repository import require_scoped_cover_paths
+                    require_scoped_cover_paths(update_data['covers'], model.covers)
                 update_data['covers'] = self._validate_covers_json(update_data['covers'])
+                from infrastructure.cover_repository import tombstone_detached_cover_assets
+                tombstone_detached_cover_assets(db, item_id, update_data['covers'],
+                                               update_data.get('media_type', model.media_type))
             for field, value in update_data.items():
                 setattr(model, field, value)
             model.last_modified = date.today()
@@ -583,6 +593,11 @@ class SQLiteItemRepository(GameLibraryMixin, ItemRepository):
             db.execute(text('UPDATE tracking_targets SET snapshot_json=:snapshot WHERE item_id=:item_id'),
                        {"snapshot": json.dumps(snapshot, ensure_ascii=False), "item_id": item_id})
             db.query(PhotoSaveReceiptModel).filter_by(item_id=item_id).update({"item_id": None})
+            db.query(CoverOperationModel).filter_by(item_id=item_id).update(
+                {"item_id": None, "tombstoned": True,
+                 "original_media_type": model.media_type or "book"})
+            db.query(CoverAssetModel).filter_by(item_id=item_id).update(
+                {"item_id": None, "detached": True})
             db.query(EnrichmentProposalModel).filter_by(item_id=item_id).delete()
             db.query(ItemMetadataModel).filter_by(item_id=item_id).delete()
             db.query(ItemPersonModel).filter_by(item_id=item_id).delete()

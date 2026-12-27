@@ -53,6 +53,14 @@ is 20 MiB per call. `MEDIA_CATALOG_MAX_UPLOAD_MB` accepts 1–100, subject to
 each endpoint's own limits. After a timeout, read the current state before
 deciding whether a write is needed. Respect `Retry-After` on HTTP 429.
 
+For the [scoped cover API](scoped-covers.md), discover the upload operation and
+pass its stable UUID as `catalog_write.idempotency_key`, the image's absolute
+local path as `files.file`, and optional JSON options as `form.options`. Preserve
+these exact values when retrying. Read the operation receipt with `catalog_read`.
+Read image bytes using the discovered item-scoped content operation, which
+returns base64 through `catalog_read`; restricted clients do not use the global
+`catalog_cover` path. The HTTP server applies its smaller image limits as well.
+
 ## Review a book proposal
 
 1. Read `GET /api/items/{item_id}`, `GET /api/enrichment-fields` and

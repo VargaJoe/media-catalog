@@ -163,6 +163,41 @@ class PhotoSaveReceiptModel(Base):
     created_at = Column(String(40), nullable=False)
 
 
+class CoverAssetModel(Base):
+    """Immutable uploaded bytes; detached rows remain durable tombstones."""
+    __tablename__ = "cover_assets"
+
+    id = Column(String(36), primary_key=True)
+    item_id = Column(Integer, ForeignKey("media_items.id", ondelete="SET NULL"), index=True)
+    original_item_id = Column(Integer, nullable=False)
+    detached = Column(Boolean, nullable=False, default=False)
+    path = Column(Text, nullable=False, unique=True)
+    sha256 = Column(String(64), nullable=False, index=True)
+    mime_type = Column(String(40), nullable=False)
+    size_bytes = Column(Integer, nullable=False)
+    width = Column(Integer, nullable=False)
+    height = Column(Integer, nullable=False)
+    source_reference = Column(Text)
+    created_at = Column(String(40), nullable=False)
+
+
+class CoverOperationModel(Base):
+    """Principal-scoped upload receipts survive item deletion and ID reuse."""
+    __tablename__ = "cover_operations"
+
+    request_id = Column(String(36), primary_key=True)
+    principal = Column(String(200), primary_key=True)
+    fingerprint = Column(String(64), nullable=False)
+    item_id = Column(Integer, ForeignKey("media_items.id", ondelete="SET NULL"), index=True)
+    original_item_id = Column(Integer, nullable=False)
+    # Refreshed at deletion to retain the last actual type for tombstone access.
+    original_media_type = Column(String(20), nullable=False)
+    asset_id = Column(String(36), ForeignKey("cover_assets.id"), nullable=False)
+    tombstoned = Column(Boolean, nullable=False, default=False)
+    receipt_json = Column(Text, nullable=False)
+    created_at = Column(String(40), nullable=False)
+
+
 class ItemImportOriginModel(Base):
     """Stable source-record identity, independent of editable catalog fields."""
     __tablename__ = "item_import_origins"

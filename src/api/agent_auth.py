@@ -24,6 +24,7 @@ READ_ROUTES = tuple(re.compile(pattern + r"\Z") for pattern in (
     r"/api/(?:server-info|auth/session|catalog-page|items|items/search|enrichment-fields)",
     r"/api/items/by-source",
     r"/api/items/[0-9]+(?:/(?:metadata|origins|people|game|ownerships|source-identities))?",
+    r"/api/items/[0-9]+/covers(?:/[A-Za-z0-9-]+/content)?",
     r"/api/people(?:/search|/[0-9]+(?:/items)?)?",
     r"/api/tracking/(?:info|targets|history|progress|lists|collections|series-preview|groups|export)",
     r"/api/tracking/items/[0-9]+",
@@ -37,6 +38,11 @@ WRITE_ROUTES = {
     "PUT": re.compile(r"/api/items/[0-9]+(?:/metadata|/game|/source-identities|/ownerships/[A-Za-z0-9._:-]+)?\Z"),
     "DELETE": re.compile(r"/api/items/[0-9]+(?:/ownerships/[A-Za-z0-9._:-]+)?\Z"),
 }
+
+# These item operations use the existing item's update grant, regardless of
+# their HTTP verb. Receipt access never grants access to the rest of the item.
+COVER_UPLOAD_ROUTE = re.compile(r"/api/items/[0-9]+/covers/upload\Z")
+COVER_RECEIPT_ROUTE = re.compile(r"/api/items/[0-9]+/cover-operations/[A-Fa-f0-9-]+\Z")
 
 
 @dataclass(frozen=True)
@@ -251,6 +257,9 @@ class AgentAuth:
 
     @staticmethod
     def permits(credential: AgentCredential, method: str, path: str):
+        if ((method == "POST" and COVER_UPLOAD_ROUTE.fullmatch(path))
+                or (method in {"GET", "HEAD"} and COVER_RECEIPT_ROUTE.fullmatch(path))):
+            return bool(credential.types_for("update"))
         if method in {"GET", "HEAD"}:
             if path in {"/api/server-info", "/api/auth/session"}:
                 return True

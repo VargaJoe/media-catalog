@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
+from uuid import UUID
 
 import httpx
 
@@ -102,8 +103,11 @@ class CatalogAdapter:
                 data = data.replace(secret, "[redacted]")
         return data
 
-    async def _request(self, method: str, path: str, *, redact: bool = True, **kwargs) -> dict:
+    async def _request(self, method: str, path: str, *, redact: bool = True,
+                       idempotency_key: str | None = None, **kwargs) -> dict:
         headers = {"Authorization": f"Bearer {self._token}"} if self._token else {}
+        if idempotency_key is not None:
+            headers["Idempotency-Key"] = idempotency_key
         try:
             async with self._client.stream(method, self.url + path, headers=headers, **kwargs) as response:
                 metadata = {"status": response.status_code}
@@ -228,7 +232,8 @@ class CatalogAdapter:
 
     async def call(self, operation_id: str, *, read_only: bool, path_params: dict | None = None,
                    query: dict | None = None, body: Any = None, form: dict | None = None,
-                   files: dict[str, str | list[str]] | None = None) -> dict:
+                   files: dict[str, str | list[str]] | None = None,
+                   idempotency_key: str | None = None) -> dict:
         try:
             await self.initialize()
             operation = self._operations.get(operation_id)
@@ -246,6 +251,17 @@ class CatalogAdapter:
                     raise AdapterError("Path parameters must be scalar strings or numbers")
                 route = route.replace("{" + name + "}", quote(_safe_segments(str(value)), safe=""))
             parameters = [self._resolve(item) for item in operation.get("parameters", [])]
+            if idempotency_key is not None:
+                if (read_only or not isinstance(idempotency_key, str) or len(idempotency_key) != 36
+                        or not any(item.get("in") == "header" and
+                                   item.get("name", "").lower() == "idempotency-key" for item in parameters)):
+                    raise AdapterError("This mutation does not accept an Idempotency-Key UUID")
+                try:
+                    canonical_key = str(UUID(idempotency_key))
+                except ValueError:
+                    raise AdapterError("Idempotency-Key must be a canonical UUID") from None
+                if canonical_key != idempotency_key.lower():
+                    raise AdapterError("Idempotency-Key must be a canonical UUID")
             allowed_query = {item["name"] for item in parameters if item.get("in") == "query"}
             if set(query) - allowed_query:
                 raise AdapterError("Unknown query parameter; inspect the operation schema")
@@ -292,7 +308,7 @@ class CatalogAdapter:
                     kwargs["files"] = parts
                 else:
                     kwargs["data"] = form
-            return await self._request(operation["method"], route, **kwargs)
+            return await self._request(operation["method"], route, idempotency_key=idempotency_key, **kwargs)
         except AdapterError as error:
             return {"ok": False, "status": None, "error": str(error)}
         except (OSError, TypeError, ValueError):
@@ -348,16 +364,19 @@ def create_server(adapter: CatalogAdapter):
     @server.tool(annotations=write)
     async def catalog_write(operation_id: str, path_params: dict | None = None,
                             query: dict | None = None, body: Any = None, form: dict | None = None,
-                            files: dict[str, str | list[str]] | None = None) -> dict[str, Any]:
+                            files: dict[str, str | list[str]] | None = None,
+                            idempotency_key: str | None = None) -> dict[str, Any]:
         """Call a discovered mutation after authorization. Never retried automatically.
 
         body is JSON; form/files are mutually exclusive with body. files maps schema field
         names to absolute local file paths (or lists). Combined upload limit defaults to
         20 MiB, configurable by MEDIA_CATALOG_MAX_UPLOAD_MB (1-100); API limits also apply.
         On timeout the write may have happened: read current state before deciding to retry.
+        Supply the same idempotency_key UUID for exact retries when declared by the operation.
         """
         return await adapter.call(operation_id, read_only=False, path_params=path_params,
-                                  query=query, body=body, form=form, files=files)
+                                  query=query, body=body, form=form, files=files,
+                                  idempotency_key=idempotency_key)
 
     @server.tool(annotations=read)
     async def catalog_cover(cover_path: str) -> dict[str, Any]:

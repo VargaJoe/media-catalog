@@ -106,6 +106,9 @@ class GameLibraryMixin:
 
     def create_identified_game(self, item_data, *, allowed_media_types=None):
         """Create all requested game state atomically or replay its original receipt."""
+        if allowed_media_types is not None:
+            from infrastructure.cover_repository import require_scoped_cover_paths
+            require_scoped_cover_paths(item_data.covers)
         fingerprint = self._game_fingerprint(item_data)
         identity = item_data.source_identity
         with self._get_db() as db, db.begin():
