@@ -263,6 +263,16 @@ def descriptor(value):
     return result
 
 
+_ORDER = re.compile(r"(recent|title|author|year|acquired|modified|original):(asc|desc)")
+
+
+def _order_key(catalog):
+    if not catalog:
+        return None
+    identity = os.path.normcase(catalog["path"]) if catalog["mode"] == "local" else catalog["url"]
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
 class CatalogSession:
     def __init__(self, path: Path):
         self.path = path
@@ -385,6 +395,7 @@ class DesktopCatalog:
                                    str(Path(os.environ.get("LOCALAPPDATA", Path.home())) / "MediaCatalog"))
         self._session = CatalogSession(root / "catalog-session.json")
         self._operations_path = root / "catalog-operations.json"
+        self._order_folder = root / "catalog-orders"
         self._catalog_folder_path = root / "catalog-folder.json"
         from desktop_credentials import RememberedLoginStore
         self._remembered_logins = RememberedLoginStore(root / "remembered-logins")
@@ -395,14 +406,27 @@ class DesktopCatalog:
         self._lock = threading.RLock()
         self._started = False
 
+    def _load_order(self, key):
+        if not key:
+            return None
+        try:
+            with (self._order_folder / f"{key}.json").open("rb") as source:
+                value = json.loads(source.read(256))["order"]
+            if isinstance(value, str) and _ORDER.fullmatch(value):
+                return value
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+        return None
+
     def _response(self):
         connection = self._runtime.connection.copy() if self._runtime.connection else None
         if connection and self._active and self._active["mode"] == "local":
             canonical = os.path.normcase(str(Path(self._active["path"]).resolve()))
             connection["catalog_id"] = "local:windows:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
             connection["catalog_label"] = self._active["path"]
+        key = _order_key(self._active)
         return {**copy.deepcopy(self._session.data), "active": copy.deepcopy(self._active),
-                "connection": connection}
+                "connection": connection, "order_key": key, "order": self._load_order(key)}
 
     def load_catalog_session(self):
         with self._lock:
@@ -618,6 +642,14 @@ class DesktopCatalog:
     def save_catalog_preferences(self, value):
         with self._lock:
             self._session.update(preferences=preferences(value))
+
+    def save_catalog_order(self, key, value):
+        with self._lock:
+            if (not self._active or key != _order_key(self._active)
+                    or not isinstance(value, str) or not _ORDER.fullmatch(value)):
+                raise ValueError("Invalid catalog order")
+            # Session and history updates in other instances must not overwrite this choice.
+            atomic_json(self._order_folder / f"{key}.json", {"order": value})
 
     def exit_app(self):
         # A WebView event asks about unsaved work before destroy. Active session

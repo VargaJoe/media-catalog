@@ -18,10 +18,11 @@ from uuid import uuid4
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from api.agent_auth import AgentAuth, MAX_REGISTRY_BYTES, validate_registry
 from api.auth import COOKIE_NAME, OwnerAuth, hash_password, install_owner_auth
-from domain.models import MediaItemCreate
+from domain.models import ItemPersonCreate, MediaItemCreate, PersonCreate
 from infrastructure.sqlite_item_repository import SQLiteItemRepository
 from infrastructure.sqlite_item_person_repository import SQLiteItemPersonRepository
 from infrastructure.sqlite_person_repository import SQLitePersonRepository
@@ -135,6 +136,53 @@ class AgentAuthTests(unittest.TestCase):
         self.assertEqual(self.client.head("/api/admin", headers=self.headers).status_code, 403)
         self.assertNotIn("caller", self.client.get("/api/auth/session", headers=self.owner_headers()).json())
         self.assertEqual(self.client.get("/api/tracking/info", headers=self.headers).json()["catalog_id"], self.catalog)
+
+    def test_creator_summary_requires_owner_access(self):
+        route = "/api/items/creator-summary"
+        self.assertEqual(self.client.get("/api/server-info").json()["creator_summary"], 1)
+        self.assertEqual(self.client.get(route).status_code, 401)
+        self.assertEqual(self.client.get(route, headers=self.headers).status_code, 403)
+        credential = self.document["credentials"][0]
+        self.document["schema_version"] = 2
+        del credential["scopes"], credential["media_types"]
+        credential["permissions"] = {"game": ["read"]}
+        self.save()
+        self.assertEqual(self.client.get(route, headers=self.headers).status_code, 403)
+        self.assertEqual(self.client.get(route, headers=self.owner_headers()).json(), {"items": []})
+
+    def test_creator_summary_projects_primary_credits_and_fallbacks_in_one_query(self):
+        def credit(item, role, name):
+            person = self.people.create(PersonCreate(name=name))
+            self.relations.add_person_to_item(item.id, ItemPersonCreate(person_id=person.id, role_type=role))
+
+        expected = []
+        for media_type, role in (("book", "author"), ("comic", "writer"), ("movie", "director"),
+                                 ("music", "album_artist"), ("board_game", "designer"), ("game", "designer")):
+            item = self.items.create(MediaItemCreate(title="Private title", media_type=media_type))
+            self.items.set_item_metadata(item.id, {"developer": "Hidden studio", "album_artist": "Hidden artist"})
+            credit(item, "editor", "Other credit")
+            credit(item, role, " Zeta ")
+            credit(item, role, "Alpha")
+            credit(item, role, "Zeta")
+            expected.append({"item_id": item.id, "creator": "Zeta, Alpha"})
+
+        for media_type, key in (("music", "album_artist"), ("game", "developer")):
+            item = self.items.create(MediaItemCreate(title="Fallback", media_type=media_type))
+            self.items.set_item_metadata(item.id, {key: " Studio ", "private": "Hidden"})
+            expected.append({"item_id": item.id, "creator": "Studio"})
+
+        uncredited = self.items.create(MediaItemCreate(title="Legacy", authors="Free text"))
+        credit(uncredited, "author", "  ")
+        credit(uncredited, "writer", "Wrong role")
+        self.items.set_item_metadata(uncredited.id, {"developer": "Wrong type"})
+        headers = self.owner_headers()
+        statements = []
+        event.listen(self.items.engine, "before_cursor_execute",
+                     lambda conn, cursor, statement, *args: statements.append(statement))
+        response = self.client.get("/api/items/creator-summary", headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {"items": expected})
+        self.assertEqual(len(statements), 1)
 
     def test_readonly_rejects_all_item_mutations_before_endpoint_body_processing(self):
         game = self.items.create(MediaItemCreate(title="Existing game", media_type="game"))

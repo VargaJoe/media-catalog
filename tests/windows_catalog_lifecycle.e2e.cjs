@@ -103,6 +103,40 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
         assert.equal((await read('/api/people')).length, 1);
         mark('existing UI saves a book; real API saves all six media types and people');
 
+        if (process.argv.includes('--catalog-ordering-only')) {
+            await page.evaluate(() => app.render('library'));
+            assert.equal((await read('/api/server-info')).creator_summary, 1);
+            const before = await read('/api/items');
+            await page.evaluate(() => app.render('settings'));
+            await page.locator('#catalog-resume').check();
+            await page.waitForFunction(() => !document.getElementById('catalog-resume').disabled);
+            await page.evaluate(() => app.render('library'));
+            await page.evaluate(() => {
+                const bridge = catalogLifecycle.bridge;
+                const save = bridge.save_catalog_order.bind(bridge);
+                let first = true;
+                bridge.save_catalog_order = async (...args) => {
+                    if (first) {
+                        first = false;
+                        await new Promise(resolve => setTimeout(resolve, 600));
+                    }
+                    return save(...args);
+                };
+            });
+            const control = page.locator('#library-sort');
+            await control.selectOption('title:desc');
+            await control.selectOption('acquired:asc');
+            // Exercise the native close guard before either profile write completes.
+            await exit(); await launch(); await ready();
+            await page.evaluate(() => app.render('library'));
+            assert.equal(await page.locator('#library-sort').inputValue(), 'acquired:asc');
+            assert.deepEqual(await read('/api/items'), before);
+            assert.deepEqual(errors, []);
+            mark('catalog ordering survives a new Windows session and leaves all six media types unchanged');
+            await exit();
+            return;
+        }
+
         if (process.argv.includes('--item-details-only')) {
             const book = (await read('/api/items')).find(item => item.media_type === 'book');
             await page.evaluate(async id => {

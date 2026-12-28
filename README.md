@@ -17,6 +17,19 @@ Local and remote catalogs are independent. To see the same changes on several
 devices, connect them to the same server. External metadata searches need a
 network connection even when working with a local catalog.
 
+## Browse a catalog
+
+Choose a field and direction together in the catalog header. You can sort by
+title, creator, publication year, original publication date, acquisition date,
+date added or last modification. Each client remembers the choice separately
+for each catalog. Filtering and sorting apply to all matches before the app
+shows a page of up to 100 items. Missing values appear last in either direction.
+
+Creator order uses linked authors, writers, directors, album artists or designers
+according to the media type. For music and games the app also checks the album
+artist or developer metadata. Free-text authors remain searchable and provide
+the fallback on older servers.
+
 ## Try it in a browser
 
 From the repository root, use Docker with Linux containers and Compose 2.24

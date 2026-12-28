@@ -17,6 +17,31 @@ from desktop_catalog import CatalogSession, DesktopCatalog, _load_operation_mark
 
 
 class SessionTests(unittest.TestCase):
+    def test_orders_survive_origin_changes_and_reject_stale_writes(self):
+        with tempfile.TemporaryDirectory() as work:
+            bridge = DesktopCatalog("http://127.0.0.1:43111", Path(work))
+            first = {"mode": "remote", "url": "https://first.example.test"}
+            second = DesktopCatalog("http://127.0.0.1:43112", Path(work))
+            key = bridge.open_catalog(first)["order_key"]
+            bridge.save_catalog_order(key, "author:desc")
+            bridge.close_catalog()
+            other = bridge.open_catalog({"mode": "remote", "url": "https://other.example.test"})
+            self.assertIsNone(other["order"])
+            with self.assertRaises(ValueError):
+                bridge.save_catalog_order(key, "recent:asc")
+            with self.assertRaises(ValueError):
+                bridge.save_catalog_order(other["order_key"], "unexpected")
+            bridge.save_catalog_order(other["order_key"], "modified:asc")
+            bridge.close_catalog()
+            second.open_catalog({"mode": "remote", "url": "https://third.example.test"})
+            second.save_catalog_page("library")
+            second.close_catalog()
+            restarted = DesktopCatalog("http://127.0.0.1:45222", Path(work))
+            session = restarted.open_catalog(first)
+            self.assertEqual(session["order"], "author:desc")
+            restarted.close_catalog()
+            self.assertEqual(restarted.open_catalog(other["active"])["order"], "modified:asc")
+
     def test_personal_pages_survive_native_session_restart(self):
         with tempfile.TemporaryDirectory() as work:
             for page in ("history", "progress", "lists"):
@@ -445,7 +470,11 @@ class CatalogFolderTests(unittest.TestCase):
             state = self.bridge.create_named_catalog("Family collection", str(parent))
         folder = parent / "Family collection"
         self.assertEqual(state["active"]["path"], str(folder))
-        self.assertEqual(set(state), {"version", "resume_on_start", "active", "history", "preferences", "connection"})
+        self.assertEqual(set(state), {"version", "resume_on_start", "active", "history", "preferences",
+                                      "connection", "order_key", "order"})
+        self.assertRegex(state["order_key"], r"^[0-9a-f]{64}$")
+        self.assertIsNone(state["order"])
+        self.bridge.save_catalog_order(state["order_key"], "title:desc")
         self.assertTrue((folder / "library.db").is_file())
         self.assertTrue((folder / "media").is_dir())
         self.bridge.close_catalog()
@@ -454,6 +483,12 @@ class CatalogFolderTests(unittest.TestCase):
         with patch.object(restarted._runtime, "start"):
             other = restarted.create_named_catalog("Second collection")
         self.assertEqual(other["active"]["path"], str(parent / "Second collection"))
+        self.assertNotEqual(other["order_key"], state["order_key"])
+        self.assertIsNone(other["order"])
+        restarted.close_catalog()
+        with patch.object(restarted._runtime, "start"):
+            reopened = restarted.open_catalog(state["active"])
+        self.assertEqual(reopened["order"], "title:desc")
 
     def test_named_default_folder_is_created_only_by_explicit_creation(self):
         parent = self.user / "Media Catalog"
