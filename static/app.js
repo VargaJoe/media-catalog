@@ -28,9 +28,6 @@ class App {
         this.pendingContributors = [];
         this.selectedBook = null;  // Track currently viewed/edited book
         this.editingBookId = null; // Track if in edit mode
-        this.pendingCoverFile = null; // Track cover file for new book
-        this.pendingEditCoverFile = null; // Track cover file for edit book
-        this.pendingCoverRemoval = false; // Track if cover should be removed
         this.pendingAuthorsForEdit = [];
         this.pendingContributorsForEdit = [];
         this.originalContributorsForEdit = [];
@@ -121,7 +118,7 @@ class App {
         if (page === this.currentPage && this.photoIntake?.active) return;
         if (this.gameLibrary?.confirmLeave && !this.gameLibrary.confirmLeave()) return;
         if (document.getElementById('book-form-container')?.classList.contains('active')) {
-            if (document.querySelector('#edit-item-form[data-saving]')) {
+            if (document.querySelector('#book-form-container form[data-saving]') || this.coverManager?.busy) {
                 window.history.replaceState(null, '', `#${this.currentPage}`);
                 return;
             }
@@ -129,9 +126,11 @@ class App {
                 window.history.replaceState(null, '', `#${this.currentPage}`);
                 return;
             }
-            this.hideForm();
         }
-        this.hideForm();
+        if (this.hideForm() === false) {
+            window.history.replaceState(null, '', `#${this.currentPage}`);
+            return;
+        }
         this.gameLibrary?.close();
         page = page === 'lists' ? 'collections' : page;
         page = ['home', 'library', 'people', 'import', 'settings', 'history', 'progress', 'collections'].includes(page) ? page : 'home';
@@ -894,9 +893,6 @@ class App {
         const request = this.editRequest = {catalog:catalogClient.catalogIdentity};
         const generation = catalogClient.generation;
         const current = () => this.editRequest === request && catalogClient.generation === generation;
-        this.pendingEditCoverFile = null;
-        this.pendingCoverFile = null;
-        this.pendingCoverRemoval = false;
         this.pendingImportedCoverPathEdit = null;
 
         let metadata;
@@ -921,16 +917,7 @@ class App {
         const tabContents = tabs.map((tab, index) => {
             let content;
             if (tab.id === 'covers') {
-                content = `
-                    <div class="form-group">
-                        <label>Upload Cover Image</label>
-                        <input type="file" id="cover-upload" accept="image/*"
-                               onchange="app.handleEditBookCoverUpload(event)">
-                    </div>
-                    <div id="current-covers" class="current-covers">
-                        ${this.renderCurrentCovers(item)}
-                    </div>
-                `;
+                content = this.getCoversTabContent();
             } else {
                 content = this.getTabContent(tab.id, item.media_type, itemData);
                 content = content.replace(
@@ -988,6 +975,7 @@ class App {
         submit.disabled = true;
         form.initialValues = new FormData(form);
         form.initialCovers = item.covers;
+        this.mountCovers(form, item.media_type, item.id, item.item_instance);
         form.querySelector('input[name="title"]').focus({preventScroll:true});
         try {
             await this.loadContributorsForEdit(itemId);
@@ -1031,7 +1019,7 @@ class App {
                     <button class="tab-button" onclick="app.switchTab('personal')">Personal</button>
                     <button class="tab-button" onclick="app.switchTab('credits')">Credits</button>
                     <button class="tab-button" onclick="app.switchTab('plot-notes')">Plot & Notes</button>
-                    <button class="tab-button" onclick="app.switchTab('covers')">Covers</button>
+                    <button class="tab-button" onclick="app.switchTab('covers')">Borítók</button>
                     <button class="tab-button" onclick="app.switchTab('links')">Links</button>
                 </div>
 
@@ -1230,11 +1218,6 @@ class App {
 
                     <!-- Covers Tab -->
                     <div id="covers-tab" class="tab-content">
-                        <div class="form-group">
-                            <label>Upload Cover Image</label>
-                            <input type="file" id="cover-upload" accept="image/*" onchange="app.handleEditBookCoverUpload(event)">
-                            <p class="help-text">Select an image file to upload as the book cover. It will be uploaded when you save the book.</p>
-                        </div>
                         <div id="current-covers" class="current-covers">
                             ${this.renderCurrentCovers(book)}
                         </div>
@@ -1260,6 +1243,7 @@ class App {
     }
 
     openModalContainer() {
+        this.closeCovers();
         let overlay = document.querySelector('.modal-overlay');
         if (!overlay) {
             overlay = document.createElement('div');
@@ -1308,6 +1292,8 @@ class App {
     }
 
     setCatalogVisible(visible) {
+        if (this.coverManager && (this.coverManager.identity !== catalogClient.catalogIdentity ||
+            catalogClient.state === 'disconnected')) this.hideForm(true);
         const draft = document.getElementById('edit-item-form');
         if (this.editRequest && (catalogClient.state === 'disconnected' ||
                 (visible && (!this.editRequest.catalog || this.editRequest.catalog !== catalogClient.catalogIdentity)))) {
@@ -1330,6 +1316,19 @@ class App {
         }
         document.querySelectorAll('.modal-overlay').forEach(overlay => { overlay.hidden = !visible; });
         const container = document.getElementById('book-form-container');
+        if (visible && this.coverManager && !this.coverManager.active() && this.coverManager.host.isConnected) {
+            const previous = this.coverManager;
+            const form = previous.host.closest('form');
+            const renewed = new window.CoverManager(catalogClient,previous.host,previous.type,previous.itemId,previous.onChange,previous.instance);
+            renewed.selection = previous.selection;
+            previous.selection = null;
+            renewed.pending = previous.pending;
+            previous.close();
+            this.coverManager = renewed;
+            if (renewed.pending) renewed.set('uncertain','A kapcsolat megszakadt. Ellenőrizd a korábbi művelet eredményét.');
+            else if (renewed.itemId && (!form || previous.state !== 'idle')) renewed.load();
+            else renewed.render();
+        }
         if (visible && container?.classList.contains('active')) this.guardModalFocus(container);
         else if (visible) this.syncLibraryPanels();
     }
@@ -2003,8 +2002,6 @@ class App {
                 const coverPath = await this.importCoverFromSearch(result.cover_url);
                 if (coverPath) {
                     this.pendingImportedCoverPathEdit = coverPath;
-                    this.pendingEditCoverFile = null;
-                    this.pendingCoverRemoval = false;
                     this.setImportedCoverPreviewForEdit(coverPath);
                 }
             }
@@ -2032,7 +2029,7 @@ class App {
         if (!editForm) {
             return false;
         }
-        if (this.pendingEditCoverFile || this.pendingImportedCoverPathEdit) {
+        if (this.coverManager?.selection || this.pendingImportedCoverPathEdit) {
             return true;
         }
 
@@ -2367,7 +2364,6 @@ class App {
         }
 
         this.pendingAutofillSource = prefillData.source || null;
-        this.pendingCoverFile = null;
         this.pendingImportedCoverPath = prefillData.cover_path || null;
 
         container.innerHTML = `
@@ -2382,7 +2378,7 @@ class App {
                     <button class="tab-button" onclick="app.switchTab('personal')">Personal</button>
                     <button class="tab-button" onclick="app.switchTab('credits')">Credits</button>
                     <button class="tab-button" onclick="app.switchTab('plot-notes')">Plot & Notes</button>
-                    <button class="tab-button" onclick="app.switchTab('covers')">Covers</button>
+                    <button class="tab-button" onclick="app.switchTab('covers')">Borítók</button>
                     <button class="tab-button" onclick="app.switchTab('links')">Links</button>
                 </div>
 
@@ -2605,14 +2601,8 @@ class App {
 
                     <!-- Covers Tab -->
                     <div id="covers-tab" class="tab-content">
-                        <div class="form-group">
-                            <label>Upload Cover Image</label>
-                            <input type="file" id="new-book-cover-upload" accept="image/*" onchange="app.handleNewBookCoverUpload(event)">
-                            <p class="help-text">Select an image file to upload as the book cover.</p>
-                        </div>
-                        <div id="new-book-current-covers" class="current-covers">
-                            <p class="no-covers">No cover image selected yet.</p>
-                        </div>
+                        <div id="new-book-current-covers" class="current-covers"></div>
+                        ${this.getCoversTabContent()}
                         <input type="hidden" name="covers" value="">
                     </div>
 
@@ -2634,6 +2624,7 @@ class App {
                 </div>
             </div>
         `;
+        this.mountCovers(container.querySelector('#book-form'), 'book');
         // Initialize authors for new book
         this.displayBookAuthorsForNewBook();
 
@@ -2648,7 +2639,6 @@ class App {
         // Reset state
         this.pendingAuthors = [];
         this.pendingContributors = [];
-        this.pendingCoverFile = null;
         this.pendingImportedCoverPath = null;
         this.pendingAutofillSource = null;
 
@@ -2698,6 +2688,7 @@ class App {
             </div>
         `;
 
+        this.mountCovers(container.querySelector('#item-form'), mediaType);
         this.displayContributorsForNewItem();
     }
 
@@ -2707,7 +2698,7 @@ class App {
             { id: 'main', label: 'Main' },
             { id: 'personal', label: 'Personal' },
             { id: 'plot-notes', label: 'Plot & Notes' },
-            { id: 'covers', label: 'Covers' },
+            { id: 'covers', label: 'Borítók' },
             { id: 'links', label: 'Linkek' }
         ];
 
@@ -2719,7 +2710,7 @@ class App {
                 { id: 'personal', label: 'Personal' },
                 { id: 'credits', label: 'Credits' },
                 { id: 'plot-notes', label: 'Plot & Notes' },
-                { id: 'covers', label: 'Covers' },
+                { id: 'covers', label: 'Borítók' },
                 { id: 'links', label: 'Linkek' }
             ],
             'comic': [
@@ -2728,7 +2719,7 @@ class App {
                 { id: 'personal', label: 'Personal' },
                 { id: 'credits', label: 'Credits' },
                 { id: 'plot-notes', label: 'Plot & Notes' },
-                { id: 'covers', label: 'Covers' },
+                { id: 'covers', label: 'Borítók' },
                 { id: 'links', label: 'Linkek' }
             ],
             'movie': [
@@ -2737,7 +2728,7 @@ class App {
                 { id: 'personal', label: 'Personal' },
                 { id: 'credits', label: 'Cast & Crew' },
                 { id: 'plot-notes', label: 'Plot & Notes' },
-                { id: 'covers', label: 'Covers' },
+                { id: 'covers', label: 'Borítók' },
                 { id: 'links', label: 'Linkek' }
             ],
             'game': [
@@ -2746,7 +2737,7 @@ class App {
                 { id: 'personal', label: 'Personal' },
                 { id: 'credits', label: 'Credits' },
                 { id: 'plot-notes', label: 'Plot & Notes' },
-                { id: 'covers', label: 'Covers' },
+                { id: 'covers', label: 'Borítók' },
                 { id: 'links', label: 'Linkek' }
             ],
             'music': [
@@ -2755,7 +2746,7 @@ class App {
                 { id: 'personal', label: 'Personal' },
                 { id: 'credits', label: 'Artists & Credits' },
                 { id: 'plot-notes', label: 'Notes' },
-                { id: 'covers', label: 'Covers' },
+                { id: 'covers', label: 'Borítók' },
                 { id: 'links', label: 'Linkek' }
             ],
             'board_game': [
@@ -2764,7 +2755,7 @@ class App {
                 { id: 'personal', label: 'Personal' },
                 { id: 'credits', label: 'Designers & Artists' },
                 { id: 'plot-notes', label: 'Description & Notes' },
-                { id: 'covers', label: 'Covers' },
+                { id: 'covers', label: 'Borítók' },
                 { id: 'links', label: 'Linkek' }
             ]
         };
@@ -3448,15 +3439,35 @@ class App {
         `;
     }
 
-    getCoversTabContent(itemData) {
-        return `
-            <div class="form-group">
-                <label>Upload Cover Image</label>
-                <input type="file" id="cover-upload-new" accept="image/*" onchange="app.handleNewItemCoverUpload(event)">
-                <p class="help-text">Select an image file to upload as the cover. It will be uploaded when you save.</p>
-            </div>
-            <div id="new-cover-preview"></div>
-        `;
+    getCoversTabContent() {
+        return '<section class="cover-manager" aria-label="Borítókezelés"></section>';
+    }
+
+    closeCovers() {
+        this.coverManager?.close();
+        this.coverManager = null;
+    }
+
+    mountCovers(form, mediaType, id = null, instance = null) {
+        this.closeCovers();
+        const host = form.querySelector('.cover-manager');
+        if (!host) return;
+        this.coverManager = new window.CoverManager(catalogClient,host,mediaType,id,record => {
+            this.applyCoverChange(record);
+            form.initialCovers = record.covers;
+        },instance);
+    }
+
+    applyCoverChange(record) {
+        const changes = {covers:record.covers, last_modified:record.last_modified};
+        const item = this.books.find(row => row.id === record.id);
+        if (item) Object.assign(item,changes);
+        if (this.selectedBook?.id === record.id) {
+            Object.assign(this.selectedBook,changes);
+            const cover = document.querySelector('.library-detail-panel .book-cover-section');
+            if (cover) cover.innerHTML = this.renderBookCover(this.selectedBook);
+        }
+        if (this.currentPage === 'library') this.displayBooks();
     }
 
     getLinksTabContent(itemData) {
@@ -3466,30 +3477,6 @@ class App {
             <textarea id="item-links" aria-describedby="link-help" name="links" rows="4" placeholder="https://example.com/item" oninput="app.refreshItemLinks(this)">${this.escapeHtml(this.linksToTextarea(itemData.links))}</textarea>
             <div data-link-preview>${window.ItemDetails.linkList(window.ItemDetails.links(itemData.links),true)}</div>
         </div>`;
-    }
-
-    handleNewItemCoverUpload(event) {
-        const file = event.target.files[0];
-        if (file) {
-            this.pendingCoverFile = file;
-            const preview = document.getElementById('new-cover-preview');
-            const reader = new FileReader();
-            reader.onload = (e) => {
-                preview.innerHTML = `
-                    <div class="cover-preview">
-                        <img src="${this.escapeHtml(e.target.result)}" alt="Cover preview" class="cover-preview-img">
-                        <button type="button" class="btn btn-danger btn-sm" onclick="app.clearNewItemCover()">Remove</button>
-                    </div>
-                `;
-            };
-            reader.readAsDataURL(file);
-        }
-    }
-
-    clearNewItemCover() {
-        this.pendingCoverFile = null;
-        document.getElementById('cover-upload-new').value = '';
-        document.getElementById('new-cover-preview').innerHTML = '';
     }
 
     async saveItem(form, mediaType) {
@@ -3551,65 +3538,107 @@ class App {
             }
         });
 
+        return this.createCatalogItem(form, itemData, typeMetadata, this.pendingContributors);
+    }
+
+    async createCatalogItem(form, data, metadata, people) {
+        if (form.dataset.saving || form.dataset.createdId || form.dataset.creationUncertain || !form.isConnected) return;
+        const manager = this.coverManager;
+        if (!manager?.active() || manager.busy || manager.state === 'invalid') {
+            alert('Ellenőrizd a Borítók fület és a kapcsolatot a mentés előtt.');
+            return;
+        }
+        const current = () => form.isConnected && this.coverManager === manager && manager.active();
+        form.dataset.saving = 'true';
+        const editor = form.closest('.form-container');
+        editor.inert = true;
+        editor.setAttribute('aria-busy','true');
+        let created;
         try {
-            // Create the item first
+            // Do not allow the same form to create a second item if acknowledgement
+            // is interrupted. A known rejection can safely re-enable submission.
+            form.dataset.creationUncertain = 'true';
             const response = await catalogClient.fetch(`${API_BASE}/items`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(itemData)
+                quiet:true, method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
             });
-
-            if (!response.ok) throw new Error('Failed to save item');
-
-            const newItem = await response.json();
-
-            if (Object.keys(typeMetadata).length > 0) {
-                const metadataResponse = await catalogClient.fetch(`${API_BASE}/items/${newItem.id}/metadata`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(typeMetadata)
+            if (!response.ok) {
+                if (response.status >= 400 && response.status < 500 && response.status !== 408) {
+                    delete form.dataset.creationUncertain;
+                    if (current()) alert('A szerver elutasította a felvitelt. Ellenőrizd az adatokat és a jogosultságokat.');
+                    return;
+                }
+                throw new Error('Creation was not acknowledged');
+            }
+            created = await response.json();
+            if (!Number.isSafeInteger(created?.id) || created.id < 1) throw new Error('Missing item ID');
+            form.dataset.createdId = String(created.id);
+            delete form.dataset.creationUncertain;
+            if (!current()) return;
+            if (Object.keys(metadata).length > 0) {
+                const result = await catalogClient.fetch(`${API_BASE}/items/${created.id}/metadata`, {
+                    method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(metadata)
                 });
-                if (!metadataResponse.ok) throw new Error('Failed to save type-specific metadata');
+                if (!result.ok) throw new Error('Metadata rejected');
             }
-
-            // Upload cover if present
-            if (this.pendingCoverFile) {
-                await this.uploadCoverForItem(newItem.id, this.pendingCoverFile);
-            }
-
-            // Add people and their type-specific roles.
-            if (this.pendingContributors.length > 0) {
-                await this.addAuthorsToItem(newItem.id, this.pendingContributors);
-            }
+            if (!current()) return;
+            await this.addAuthorsToItem(created.id, people, current);
+            if (!current()) return;
             this.pendingContributors = [];
-
-            // Reload and redirect
-            await this.loadBooks();
-            this.hideForm();
-            this.render('library');
-
+            this.pendingAuthors = [];
+            if (manager.selection) {
+                // Retire the creation form before any image request. A retry can
+                // only address this item, including after a lost upload response.
+                manager.itemId = created.id;
+                manager.instance = created.item_instance;
+                manager.type = created.media_type;
+                const heading = document.createElement('h2');
+                heading.textContent = `Tétel mentve · ${created.title} (#${created.id})`;
+                const done = document.createElement('button');
+                done.type = 'button';
+                done.className = 'btn btn-secondary';
+                done.textContent = 'Vissza a katalógushoz';
+                done.onclick = () => this.hideForm();
+                editor.replaceChildren(heading,manager.host,done);
+                editor.inert = false;
+                editor.removeAttribute('aria-busy');
+                manager.onChange = record => this.applyCoverChange(record);
+                const loaded = await manager.load();
+                if (loaded) await manager.begin('upload');
+                if (!manager.active()) return;
+                if (manager.state !== 'success') {
+                    manager.host.querySelector('[data-cover-status]')?.focus();
+                    await this.loadBooks();
+                    return;
+                }
+            }
         } catch (error) {
-            console.error('Error saving item:', error);
-            alert('Failed to save item. Please try again.');
+            if (!current() || !form.dataset.createdId) return;
+            alert(`A tétel létrejött (#${created.id}), de a kiegészítő adatok mentése nem teljes. Nyisd meg szerkesztésre a katalógusból.`);
+        } finally {
+            if (form.isConnected) {
+                delete form.dataset.saving;
+                if (form.dataset.creationUncertain || form.dataset.createdId) {
+                    const warning = document.createElement('p');
+                    warning.setAttribute('role','alert');
+                    warning.dataset.creationNotice = 'true';
+                    warning.textContent = form.dataset.createdId
+                        ? `A tétel létrejött (#${form.dataset.createdId}). Ellenőrizd a kiegészítő adatokat a katalógusban.`
+                        : 'A mentés eredménye bizonytalan. Ezt az űrlapot nem küldjük újra. Ellenőrizd a katalógust, mielőtt új tételt veszel fel.';
+                    editor.prepend(warning);
+                    for (const button of editor.querySelectorAll('button[type="submit"]')) button.disabled = true;
+                }
+                editor.inert = false;
+                editor.removeAttribute('aria-busy');
+            }
         }
+        if (!manager.active()) return;
+        this.hideForm();
+        await this.render('library');
     }
 
-    async uploadCoverForItem(itemId, file) {
-        const formData = new FormData();
-        formData.append('cover', file);
-
-        const response = await catalogClient.fetch(`${API_BASE}/items/${itemId}/covers`, {
-            method: 'POST',
-            body: formData
-        });
-
-        if (!response.ok) {
-            console.error('Failed to upload cover');
-        }
-    }
-
-    async addAuthorsToItem(itemId, authors) {
+    async addAuthorsToItem(itemId, authors, current = () => true) {
         for (const author of authors) {
+            if (!current()) return;
             const personId = typeof author === 'object' ? author.person_id : author;
             const roleType = typeof author === 'object' ? (author.role_type || 'author') : 'author';
             const characterName = typeof author === 'object' ? (author.character_name || null) : null;
@@ -3659,7 +3688,7 @@ class App {
                         <button class="tab-button" onclick="app.switchTab('personal')">Personal</button>
                         <button class="tab-button" onclick="app.switchTab('credits')">Credits</button>
                         <button class="tab-button" onclick="app.switchTab('plot-notes')">Plot & Notes</button>
-                        <button class="tab-button" onclick="app.switchTab('covers')">Covers</button>
+                        <button class="tab-button" onclick="app.switchTab('covers')">Borítók</button>
                         <button class="tab-button" onclick="app.switchTab('links')">Links</button>
                     </div>
 
@@ -3856,11 +3885,6 @@ class App {
 
                         <!-- Covers Tab -->
                         <div id="covers-tab" class="tab-content">
-                            <div class="form-group">
-                                <label>Upload Cover Image</label>
-                                <input type="file" id="cover-upload" accept="image/*" onchange="app.handleEditBookCoverUpload(event)">
-                                <p class="help-text">Select an image file to upload as the book cover. It will be uploaded when you save the book.</p>
-                            </div>
                             <div id="current-covers" class="current-covers">
                                 ${this.renderCurrentCovers(book)}
                             </div>
@@ -3887,7 +3911,6 @@ class App {
 
     cancelEdit() {
         this.editingBookId = null;
-        this.pendingEditCoverFile = null; // Clear any pending cover file
         this.pendingImportedCoverPathEdit = null;
         this.editAutofillSourceLabel = null;
         this.render('library');
@@ -3906,6 +3929,8 @@ class App {
         document.getElementById(tabName + '-tab').classList.add('active');
         // Add active class to clicked button
         event.target.classList.add('active');
+        const manager = this.coverManager;
+        if (tabName === 'covers' && manager?.itemId && manager.state === 'idle') manager.load();
     }
 
     async saveBook(form) {
@@ -3975,71 +4000,18 @@ class App {
             bookData.covers = JSON.stringify([this.pendingImportedCoverPath]);
         }
 
-        try {
-            const response = await catalogClient.fetch(`${API_BASE}/items`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(bookData)
-            });
-
-            if (response.ok) {
-                const newBook = await response.json();
-                if (Object.keys(typeMetadata).length > 0) {
-                    const metadataResponse = await catalogClient.fetch(`${API_BASE}/items/${newBook.id}/metadata`, {
-                        method: 'PUT',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(typeMetadata)
-                    });
-                    if (!metadataResponse.ok) {
-                        throw new Error(`Failed to save book metadata (${metadataResponse.status})`);
-                    }
-                }
-                // Add pending authors to the new book
-                for (const author of this.pendingAuthors) {
-                    console.log('Adding author:', author);
-                    const addResponse = await catalogClient.fetch(`${API_BASE}/items/${newBook.id}/people`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(author)
-                    });
-                    console.log('Add author response:', addResponse.status);
-                }
-                this.pendingAuthors = []; // Clear pending authors
-
-                // Upload pending cover if any
-                if (this.pendingCoverFile) {
-                    const formData = new FormData();
-                    formData.append('cover', this.pendingCoverFile);
-                    try {
-                        const coverResponse = await catalogClient.fetch(`${API_BASE}/items/${newBook.id}/covers`, {
-                            method: 'POST',
-                            body: formData
-                        });
-                        if (coverResponse.ok) {
-                            console.log('Cover uploaded successfully for new book');
-                        } else {
-                            console.error('Failed to upload cover for new book');
-                        }
-                    } catch (error) {
-                        console.error('Error uploading cover for new book:', error);
-                    }
-                    this.pendingCoverFile = null; // Clear pending cover
-                }
-
-                this.pendingImportedCoverPath = null;
-
-                this.hideForm();
-                await this.loadBooks();
-            } else {
-                alert('Error saving book');
-            }
-        } catch (error) {
-            console.error('Error saving book:', error);
-            alert('Error saving book');
-        }
+        return this.createCatalogItem(form, bookData, typeMetadata, this.pendingAuthors);
     }
 
     async updateBook(bookId, form) {
+        if (form.dataset.itemReplaced) {
+            alert('Ez a tétel időközben megváltozott. Másold ki a módosításaidat, majd nyisd meg újra a tételt.');
+            return;
+        }
+        if (this.coverManager?.busy || this.coverManager?.selection || this.coverManager?.pending) {
+            alert('Előbb fejezd be a képműveletet a Borítók fülön vagy töröld a kiválasztást.');
+            return;
+        }
         if (form.initialValues && form.closest('.form-container').querySelector('[data-edit-save]').disabled) return;
         if (!this.validateItemLinks(form)) return;
         if (form.dataset.enrichmentStale) {
@@ -4118,7 +4090,7 @@ class App {
                 if (data.get(name) === form.initialValues.get(name)) delete typeMetadata[key];
             }
         }
-        if (this.pendingCoverRemoval || this.pendingImportedCoverPathEdit) {
+        if (this.pendingImportedCoverPathEdit) {
             if (catalogClient.info?.cover_list_guard !== 1) {
                 alert('A borítólista módosításához frissíteni kell a szervert.');
                 return;
@@ -4127,14 +4099,7 @@ class App {
             let covers;
             try { covers = JSON.parse(raw || '[]'); } catch { covers = null; }
             if (!Array.isArray(covers)) return alert('A jelenlegi képlista nem módosítható.');
-            if (this.pendingImportedCoverPathEdit) {
-                covers.unshift(this.pendingImportedCoverPathEdit);
-            } else {
-                const first = window.CoverViewer.paths(covers)[0];
-                const index = covers.findIndex(row => (row?.path ?? row) === first);
-                if (index < 0 || !first) return alert('A borító nem azonosítható.');
-                covers.splice(index,1);
-            }
+            covers.unshift(this.pendingImportedCoverPathEdit);
             bookData.expected_covers = raw;
             bookData.covers = JSON.stringify(covers);
         }
@@ -4171,32 +4136,6 @@ class App {
                 }
 
                 if (!current()) return;
-                // Upload pending cover if any
-                if (this.pendingEditCoverFile) {
-                    console.log('Uploading pending cover for edited book');
-                    const formData = new FormData();
-                    formData.append('cover', this.pendingEditCoverFile);
-                    try {
-                        const coverResponse = await catalogClient.fetch(`${API_BASE}/items/${bookId}/covers`, {
-                            method: 'POST',
-                            body: formData
-                        });
-                        if (!current()) return;
-                        if (coverResponse.ok) {
-                            console.log('Cover uploaded successfully for edited book');
-                        } else {
-                            alert('Az adatokat mentettük, a kép feltöltése sikertelen. Ellenőrizd a képlistát.');
-                        }
-                    } catch (error) {
-                        if (!current()) return;
-                        alert('A feltöltés eredménye bizonytalan. Ellenőrizd a képlistát.');
-                    }
-                    this.pendingEditCoverFile = null; // Clear pending cover
-                } else {
-                    console.log('No pending cover to upload');
-                }
-
-                this.pendingCoverRemoval = false; // Clear pending removal flag
                 this.pendingImportedCoverPathEdit = null;
                 this.editAutofillSourceLabel = null;
                 if (form.id === 'edit-item-form') {
@@ -4262,154 +4201,12 @@ class App {
         }
     }
 
-    async uploadCover(bookId, fileInput) {
-        const file = fileInput.files[0];
-        if (!file) return alert('Please select a file');
-
-        const formData = new FormData();
-        formData.append('cover', file);
-
-        try {
-            const response = await catalogClient.fetch(`${API_BASE}/items/${bookId}/covers`, {
-                method: 'POST',
-                body: formData
-            });
-
-            if (response.ok) {
-                alert('Cover uploaded successfully');
-                // Reload books and update display
-                await this.loadBooks();
-                const updatedBook = this.books.find(b => b.id === bookId);
-                if (updatedBook) {
-                    document.getElementById('current-covers').innerHTML = this.renderCurrentCovers(updatedBook);
-                    // Update the hidden covers input field
-                    const coversInput = document.querySelector('input[name="covers"]');
-                    if (coversInput) {
-                        coversInput.value = updatedBook.covers || '';
-                    }
-                }
-            } else {
-                alert('Upload failed');
-            }
-        } catch (error) {
-            console.error('Upload error:', error);
-            alert('Upload error: ' + error.message);
+    hideForm(force = false) {
+        if (!force && this.coverManager?.active()) {
+            if (this.coverManager.busy || document.querySelector('#book-form[data-saving],#item-form[data-saving]')) return false;
+            if (this.coverManager.pending && !window.confirm('A képművelet ellenőrzése még nem fejeződött be. Bezáráskor az újrapróbálás lehetősége elvész. Bezárod?')) return false;
         }
-    }
-
-    handleNewBookCoverUpload(event) {
-        const file = event.target.files[0];
-        if (file) {
-            this.pendingCoverFile = file;
-            this.pendingImportedCoverPath = null;
-            const coversInput = document.querySelector('#book-form input[name="covers"]');
-            if (coversInput) {
-                coversInput.value = '';
-            }
-            // Show preview
-            const container = document.getElementById('new-book-current-covers');
-            const reader = new FileReader();
-            reader.onload = (e) => {
-                container.innerHTML = `
-                    <h4>Selected Cover</h4>
-                    <div class="cover-preview">
-                        <img src="${this.escapeHtml(e.target.result)}" alt="Selected cover" class="cover-preview-img">
-                        <button type="button" class="btn btn-danger btn-sm" onclick="app.removePendingCover()">Remove</button>
-                    </div>
-                `;
-            };
-            reader.readAsDataURL(file);
-        }
-    }
-
-    removePendingCover() {
-        this.pendingCoverFile = null;
-        document.getElementById('new-book-cover-upload').value = '';
-        document.getElementById('new-book-current-covers').innerHTML = '<p class="no-covers">No cover image selected yet.</p>';
-    }
-
-    handleEditBookCoverUpload(event) {
-        const file = event.target.files[0];
-        if (file) {
-            this.pendingEditCoverFile = file;
-            this.pendingCoverRemoval = false; // Cancel any pending removal
-            // Show preview
-            const container = document.getElementById('current-covers');
-            const reader = new FileReader();
-            reader.onload = (e) => {
-                container.innerHTML = `
-                    <h4>New Cover Selected</h4>
-                    <div class="cover-preview">
-                        <img src="${this.escapeHtml(e.target.result)}" alt="New cover" class="cover-preview-img">
-                        <button type="button" class="btn btn-danger btn-sm" onclick="app.removePendingEditCover()">Remove</button>
-                    </div>
-                    <p class="help-text">Cover will be uploaded when you save the book.</p>
-                `;
-            };
-            reader.readAsDataURL(file);
-        }
-    }
-
-    removePendingEditCover() {
-        this.pendingEditCoverFile = null;
-        this.pendingCoverRemoval = false; // Cancel any pending removal since we're going back to original
-        document.getElementById('cover-upload').value = '';
-        // Re-show current covers
-        const bookId = this.editingBookId;
-        if (bookId) {
-            const book = this.books.find(b => b.id === bookId);
-            if (book) {
-                document.getElementById('current-covers').innerHTML = this.renderCurrentCovers(book);
-            }
-        }
-    }
-
-    markCoverForRemoval() {
-        if (!confirm('Mentéskor leválasztod az első borítót? A többi kép megmarad.')) return;
-        this.pendingCoverRemoval = true;
-        document.getElementById('current-covers').innerHTML = '<p>Az első borító mentéskor lekerül az adatlapról.</p><button class="sheet-tool" type="button" onclick="app.undoCoverRemoval()">Visszavonás</button>';
-    }
-
-    undoCoverRemoval() {
-        this.pendingCoverRemoval = false;
-        const item = this.books.find(book => book.id === this.editingBookId);
-        if (item) document.getElementById('current-covers').innerHTML = this.renderCurrentCovers(item);
-    }
-
-    async removeCover(coverPath) {
-        if (!confirm('Are you sure you want to remove this cover?')) return;
-
-        try {
-            const response = await catalogClient.fetch(`${API_BASE}/covers/${encodeURIComponent(coverPath)}`, {
-                method: 'DELETE'
-            });
-
-            if (response.ok) {
-                alert('Cover removed successfully');
-                // Reload books and update display
-                await this.loadBooks();
-                const bookId = this.editingBookId;
-                if (bookId) {
-                    const updatedBook = this.books.find(b => b.id === bookId);
-                    if (updatedBook) {
-                        document.getElementById('current-covers').innerHTML = this.renderCurrentCovers(updatedBook);
-                        // Update the hidden covers input field
-                        const coversInput = document.querySelector('input[name="covers"]');
-                        if (coversInput) {
-                            coversInput.value = updatedBook.covers || '';
-                        }
-                    }
-                }
-            } else {
-                alert('Remove failed');
-            }
-        } catch (error) {
-            console.error('Remove error:', error);
-            alert('Remove error: ' + error.message);
-        }
-    }
-
-    hideForm() {
+        this.closeCovers();
         const closingEditor = Boolean(this.editRequest);
         this.sheetRequest = null;
         this.editRequest = null;
@@ -4425,8 +4222,6 @@ class App {
         const overlays = document.querySelectorAll('.modal-overlay');
         overlays.forEach(overlay => overlay.remove());
         this.releaseModalFocus();
-        this.pendingCoverFile = null;
-        this.pendingEditCoverFile = null;
         this.pendingImportedCoverPath = null;
         this.pendingImportedCoverPathEdit = null;
         this.editingBookId = null;
@@ -4832,8 +4627,7 @@ class App {
         const paths = window.CoverViewer.paths(book.covers);
         if (!paths.length) return '<p class="no-covers">Nincs borító.</p>';
         return `<div class="editor-covers"><div class="book-cover-section">${this.renderBookCover(book)}</div>
-            <p>${paths.length} kép · Az új feltöltés hozzáadódik a meglévő képekhez.</p>
-            <button type="button" class="sheet-tool" onclick="app.markCoverForRemoval()">Első borító leválasztása…</button>
+            <p>${paths.length} kép</p>
         </div>`;
     }
 
@@ -4940,7 +4734,7 @@ class App {
         if (window.catalogClient?.state !== 'ready') return false;
         const form = document.getElementById('book-form-container');
         if (form?.classList.contains('active')) {
-            if (form.querySelector('#edit-item-form[data-saving]')) return true;
+            if (form.querySelector('form[data-saving]') || this.coverManager?.busy) return true;
             if (form.querySelector('form') && !window.confirm('Elveted az űrlap módosításait?')) return true;
             this.hideForm();
             return true;

@@ -56,7 +56,8 @@ class ItemRepository(ABC):
 
     @abstractmethod
     def update(self, item_id: int, item_data: MediaItemUpdate, *,
-               allowed_media_types: Optional[Collection[str]] = None) -> Optional[MediaItem]:
+               allowed_media_types: Optional[Collection[str]] = None,
+               cover_delete_types: Collection[str] = ()) -> Optional[MediaItem]:
         """Update an existing item."""
         pass
 

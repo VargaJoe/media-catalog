@@ -137,6 +137,90 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
             return;
         }
 
+        if (process.argv.includes('--cover-management-only')) {
+            const before = await read('/api/items');
+            const book = before.find(item => item.media_type === 'book');
+            const itemPath = '/api/items/' + book.id;
+            const coversPath = itemPath + '/covers';
+            const metadata = await read(itemPath + '/metadata');
+            await page.evaluate(() => app.render('library'));
+            await page.evaluate(id => app.startEditItem(id), book.id);
+            await page.locator('#edit-item-form input[name=title]').fill('Unsaved title');
+            await page.locator("[onclick=\"app.switchTab('covers')\"]").click();
+
+            async function command(action, count) {
+                const position = action === 'upload' ? '' : '[data-position="1"]';
+                const button = page.locator(`[data-cover-command="${action}"]${position}:enabled`);
+                await button.waitFor();
+                // Changing the primary leaves the count unchanged. Wait for this write
+                // before accepting a success message from the same panel.
+                const [response] = await Promise.all([
+                    page.waitForResponse(r => r.request().method() === 'POST' &&
+                        new URL(r.url()).pathname === coversPath + '/' + action),
+                    button.click()
+                ]);
+                assert.ok(response.ok(), action + ' returned ' + response.status());
+                await page.locator('[data-cover-state="success"]').waitFor();
+                await page.waitForFunction(count => document.querySelectorAll('.cover-entry').length === count, count);
+                return read(coversPath);
+            }
+            async function upload(color, count) {
+                const bytes = await page.evaluate(async color => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = canvas.height = 4;
+                    const context = canvas.getContext('2d');
+                    context.fillStyle = color;
+                    context.fillRect(0, 0, 4, 4);
+                    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+                    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+                }, color);
+                await page.locator('[data-cover-file]').setInputFiles({
+                    name: color + '.png', mimeType: 'image/png', buffer: Buffer.from(bytes)
+                });
+                const {covers} = await command('upload', count);
+                assert.equal(covers.length, count);
+                return {covers, bytes};
+            }
+            const first = await upload('green', 1);
+            const second = await upload('blue', 2);
+            const [green, blue] = second.covers;
+            assert.deepEqual(green, first.covers[0]);
+            assert.notEqual(green.id, blue.id);
+            assert.equal(green.is_primary, true);
+            assert.equal(blue.is_primary, false);
+            const primary = {...blue, is_primary:true};
+            assert.deepEqual((await command('primary', 2)).covers, [primary, {...green, is_primary:false}]);
+            const remaining = await command('unlink', 1);
+            assert.deepEqual(remaining.covers, [primary]);
+            assert.equal(primary.content_url, coversPath + '/' + blue.id + '/content');
+            async function verifySaved() {
+                assert.deepEqual(await read(coversPath), remaining);
+                const bytes = await page.evaluate(async url => {
+                    const response = await catalogClient.fetch(url);
+                    if (!response.ok) throw new Error('Cover content failed: ' + response.status);
+                    return Array.from(new Uint8Array(await response.arrayBuffer()));
+                }, primary.content_url);
+                assert.deepEqual(bytes, second.bytes);
+                const saved = await read(itemPath);
+                assert.deepEqual(JSON.parse(saved.covers), [blue.path]);
+                assert.deepEqual(await read('/api/items'), before.map(item => item.id === book.id
+                    ? {...item, covers:saved.covers, last_modified:saved.last_modified} : item));
+                assert.deepEqual(await read(itemPath + '/metadata'), metadata);
+            }
+            assert.equal(await page.locator('#edit-item-form input[name=title]').inputValue(), 'Unsaved title');
+            await page.evaluate(() => app.hideForm());
+            await verifySaved();
+            await page.evaluate(() => app.render('settings'));
+            await page.locator('#catalog-resume').check();
+            await page.waitForFunction(() => !document.getElementById('catalog-resume').disabled);
+            await exit(); await launch(); await ready();
+            await verifySaved();
+            assert.deepEqual(errors, []);
+            mark('cover uploads, primary selection and unlink persist exact bytes without saving other edits across restart');
+            await exit();
+            return;
+        }
+
         if (process.argv.includes('--item-details-only')) {
             const book = (await read('/api/items')).find(item => item.media_type === 'book');
             await page.evaluate(async id => {

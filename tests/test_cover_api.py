@@ -26,7 +26,7 @@ from api.agent_auth import AgentAuth
 from api.auth import OwnerAuth, hash_password, install_owner_auth
 from api.cover_assets import create_cover_router, MemoryCoverParser
 from domain.cover_assets import MAX_COVER_BYTES, MAX_MULTIPART_BYTES
-from domain.models import MediaItemCreate
+from domain.models import MediaItemCreate, MediaItemUpdate
 from infrastructure.cover_validation import _decode_gate
 from infrastructure.catalog_mcp import CatalogAdapter
 from infrastructure.sqlite_item_repository import SQLiteItemRepository
@@ -133,6 +133,18 @@ class CoverApiTests(unittest.TestCase):
         self.assert_safe(response)
         return response
 
+    def selection(self, position):
+        state = self.get(f"/api/items/{self.game.id}/covers").json()
+        return {"expected_revision": state["revision"], "position": position,
+                "cover_id": state["covers"][position]["id"]}
+
+    def action(self, action, selection, *, key=None, item=None, status=200):
+        response = self.client.post(f"/api/items/{item or self.game.id}/covers/{action}",
+            headers={**self.headers, "Idempotency-Key": str(key or uuid4())}, json=selection)
+        self.assertEqual(response.status_code, status, response.text)
+        self.assert_safe(response)
+        return response.json()
+
     def assert_safe(self, response):
         self.assertIn("no-store", response.headers.get("cache-control", ""))
         if response.status_code != 403 or response.headers.get("content-type", "").startswith("image/"):
@@ -159,6 +171,91 @@ class CoverApiTests(unittest.TestCase):
         self.assertEqual(receipt["asset_id"], result["asset_id"])
         self.assertTrue(receipt["replayed"])
         self.assertEqual((self.media / result["path"]).read_bytes(), self.data)
+
+    def test_primary_and_unlink_address_one_occurrence_and_replay_original_result(self):
+        self.save_permissions("read", "update", "delete")
+        entries = [{"path": "covers/a.png", "tags": ["first"]}, "covers/b.png",
+                   {"path": "covers/a.png", "tags": ["last"], "label": "hátsó"}]
+        self.items.update(self.game.id, MediaItemUpdate(covers=json.dumps(entries)))
+        selected = self.selection(2)
+        self.assertEqual(selected["cover_id"], self.selection(0)["cover_id"])
+        promote, remove = uuid4(), uuid4()
+        result = self.action("primary", selected, key=promote)
+        self.assertEqual(json.loads(self.items.get_by_id(self.game.id).covers), [entries[2], *entries[:2]])
+        current = self.selection(0)
+        self.assertEqual(result, {"request_id": str(promote), "item_id": self.game.id, "action": "primary",
+                                  "revision": current["expected_revision"], "replayed": False})
+        self.action("unlink", selected, status=409)
+        removed = self.action("unlink", current, key=remove)
+        self.assertEqual(removed, {"request_id": str(remove), "item_id": self.game.id, "action": "unlink",
+                                   "revision": self.selection(0)["expected_revision"], "replayed": False})
+        self.assertEqual(json.loads(self.items.get_by_id(self.game.id).covers), entries[:2])
+        self.action("primary", self.selection(1))
+        self.assertEqual(self.action("primary", selected, key=promote), dict(result, replayed=True))
+        self.assertEqual(self.action("unlink", current, key=remove), dict(removed, replayed=True))
+        self.assertEqual(json.loads(self.items.get_by_id(self.game.id).covers), [entries[1], entries[0]])
+        self.action("primary", current, key=promote, status=409)
+        self.action("unlink", selected, key=promote, status=409)
+        other = self.items.create(MediaItemCreate(title="Other", media_type="game"))
+        self.action("primary", selected, item=other.id, key=promote, status=409)
+
+    def test_unlink_tombstones_only_final_reference_without_removing_bytes(self):
+        self.save_permissions("read", "update", "delete")
+        upload_key, unlink_key = uuid4(), uuid4()
+        uploaded = self.upload(key=upload_key).json()
+        path = uploaded["path"]
+        self.items.update(self.game.id, MediaItemUpdate(covers=json.dumps([path, {"path": path}])))
+        self.action("unlink", self.selection(0), key=upload_key, status=409)
+        self.action("unlink", self.selection(0))
+        self.assertEqual(self.get(uploaded["content_url"]).content, self.data)
+        self.upload(key=upload_key, status=200)
+        last = self.selection(0)
+        self.action("unlink", last, key=unlink_key)
+        self.assertTrue(self.action("unlink", last, key=unlink_key)["replayed"])
+        self.assertEqual(self.get(f"/api/items/{self.game.id}/covers").json()["covers"], [])
+        self.get(uploaded["content_url"], 410)
+        self.get(f"/api/items/{self.game.id}/cover-operations/{upload_key}", 410)
+        self.upload(key=upload_key, status=410)
+        self.upload(key=unlink_key, status=409)
+        self.assertEqual((self.media / path).read_bytes(), self.data)
+
+    def test_action_grants_are_independent_and_checked_on_every_replay(self):
+        self.upload()
+        selection = self.selection(0)
+        key = uuid4()
+        self.save_permissions("update")
+        self.action("primary", selection, key=key)
+        self.action("primary", selection, item=self.book.id, status=403)
+        self.action("unlink", selection, status=403)
+        self.save_permissions("read", "create")
+        self.action("primary", selection, key=key, status=403)
+        self.action("unlink", selection, status=403)
+        self.save_permissions("delete")
+        self.action("primary", selection, status=403)
+        self.action("unlink", selection, item=self.book.id, status=403)
+        self.action("unlink", selection)
+        self.get(f"/api/items/{self.game.id}/covers", status=403)
+
+    def test_action_rejects_bad_selection_or_key_before_mutating(self):
+        self.upload()
+        selected = self.selection(0)
+        for value in (True, "0", -1, 0.0, None):
+            self.action("primary", dict(selected, position=value), status=422)
+        self.action("primary", dict(selected, extra="SECRET"), status=422)
+        self.action("primary", dict(selected, expected_revision="bad"), status=422)
+        self.action("primary", dict(selected, position=1), status=409)
+        self.action("primary", dict(selected, cover_id=str(uuid4())), status=409)
+        self.action("primary", selected, key="invalid", status=422)
+        url = f"/api/items/{self.game.id}/covers/primary"
+        headers = {**self.headers, "Idempotency-Key": str(uuid4()), "Content-Type": "application/json"}
+        self.assertEqual(self.client.post(url, json=selected).status_code, 401)
+        self.assertEqual(self.client.post(url, headers=self.headers, json=selected).status_code, 422)
+        self.assertEqual(self.client.post(url, headers=[*headers.items(), ("Idempotency-Key", str(uuid4()))],
+                                          json=selected).status_code, 422)
+        duplicate = '{"position":1,' + json.dumps(selected)[1:]
+        self.assertEqual(self.client.post(url, headers=headers, content=duplicate).status_code, 422)
+        self.assertEqual(self.client.post(url, headers=headers, content=b"x" * 4097).status_code, 413)
+        self.assertEqual(self.selection(0), selected)
 
     def test_exact_replay_is_200_but_changed_bytes_or_options_conflict(self):
         key = uuid4()
@@ -321,6 +418,23 @@ class CoverApiTests(unittest.TestCase):
         self.addCleanup(client.close)
         info = client.get("/api/server-info").json()
         self.assertEqual(info["scoped_covers"], 1)
+        self.assertEqual(info["cover_actions"], 1)
+        self.save_permissions("read", "update", "create")
+        created = client.post("/api/items", headers=self.headers,
+                              json={"title": "Synthetic instance", "media_type": "game"}).json()
+        url = f"/api/items/{created['id']}"
+        self.assertRegex(created["item_instance"], "^[a-f0-9]{32}$")
+        for route in (url, url + "/covers"):
+            self.assertEqual(client.get(route, headers=self.headers).json()["item_instance"],
+                             created["item_instance"])
+        items = client.get("/api/items", headers=self.headers).json()
+        self.assertIn(created["item_instance"], [item["item_instance"] for item in items])
+        for action in ("primary", "unlink"):
+            preflight = client.options(f"/api/items/{self.game.id}/covers/{action}", headers={
+                "Origin": "https://localhost", "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "authorization,content-type,idempotency-key"})
+            self.assertEqual(preflight.status_code, 200, preflight.text)
+            self.assertIn("idempotency-key", preflight.headers["access-control-allow-headers"].lower())
         response = client.post(f"/api/items/{self.game.id}/covers/upload",
                                headers=dict(self.headers, **{"Idempotency-Key": str(uuid4())}),
                                files={"file": ("SECRET", b"SECRET", "image/png")})

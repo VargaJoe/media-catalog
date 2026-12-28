@@ -222,6 +222,7 @@ class PhysicalMeasurements(BaseModel):
 class MediaItem(PhysicalMeasurements):
     """Media item entity (book, comic, movie, game, etc.)."""
     id: Optional[int] = None
+    item_instance: Optional[str] = None
 
     # Media type
     media_type: str = "book"

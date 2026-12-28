@@ -1,6 +1,7 @@
 from datetime import date
-from sqlalchemy import Column, Index, Integer, String, Boolean, Date, Text, ForeignKey, Float, UniqueConstraint, CheckConstraint
+from sqlalchemy import Column, Index, Integer, String, Boolean, Date, Text, ForeignKey, Float, UniqueConstraint, CheckConstraint, select
 from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import column_property
 
 Base = declarative_base()
 
@@ -40,11 +41,22 @@ class ItemMetadataModel(Base):
     )
 
 
+class ItemInstanceModel(Base):
+    """Permanent identity for one lifetime of a reusable integer item ID."""
+    __tablename__ = "item_instances"
+
+    item_id = Column(Integer, ForeignKey("media_items.id", ondelete="CASCADE"), primary_key=True)
+    instance = Column(String(32), nullable=False, unique=True)
+
+
 class MediaItemModel(Base):
     """SQLAlchemy model for media_items table (books, comics, movies, games, etc.)."""
     __tablename__ = "media_items"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    item_instance = column_property(
+        select(ItemInstanceModel.instance).where(ItemInstanceModel.item_id == id)
+        .correlate_except(ItemInstanceModel).scalar_subquery())
 
     # Media type is validated by the domain layer (book, comic, movie, game,
     # music, or board_game).
@@ -194,6 +206,18 @@ class CoverOperationModel(Base):
     original_media_type = Column(String(20), nullable=False)
     asset_id = Column(String(36), ForeignKey("cover_assets.id"), nullable=False)
     tombstoned = Column(Boolean, nullable=False, default=False)
+    receipt_json = Column(Text, nullable=False)
+    created_at = Column(String(40), nullable=False)
+
+
+class CoverActionModel(Base):
+    """Cover list receipts remain replayable after the selected asset is detached."""
+    __tablename__ = "cover_actions"
+
+    request_id = Column(String(36), primary_key=True)
+    principal = Column(String(200), primary_key=True)
+    fingerprint = Column(String(64), nullable=False)
+    item_id = Column(Integer, ForeignKey("media_items.id", ondelete="SET NULL"), index=True)
     receipt_json = Column(Text, nullable=False)
     created_at = Column(String(40), nullable=False)
 

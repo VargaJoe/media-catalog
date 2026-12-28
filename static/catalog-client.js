@@ -50,24 +50,28 @@
             this.catalogLabel = base;
         }
 
-        setLocalConnection(connection) {
+        setLocalConnection(connection, recovering = false) {
             if (!this.native || !connection || connection.mode !== 'local' ||
                 !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(connection.base) || !connection.token) {
                 throw new Error('Invalid native local catalog connection.');
             }
-            this.clear();
+            const identity = typeof connection.catalog_id === 'string' &&
+                /^local:(?:windows:[a-f0-9]{64}|android:[a-f0-9-]{36})$/.test(connection.catalog_id)
+                ? connection.catalog_id : null;
+            // Keep the editor only when the native bridge reopens the same managed catalog.
+            if (recovering && identity && this.mode === 'local' && this.catalogIdentity === identity) {
+                this.resetSession();
+            } else this.clear();
             this.mode = 'local';
             this.base = connection.base;
             this.token = connection.token;
-            this.localCatalogIdentity = typeof connection.catalog_id === 'string' &&
-                /^local:(?:windows:[a-f0-9]{64}|android:[a-f0-9-]{36})$/.test(connection.catalog_id)
-                ? connection.catalog_id : null;
+            this.localCatalogIdentity = identity;
             this.catalogLabel = connection.catalog_label || 'Helyi katalógus';
         }
 
         get catalogIdentity() { return this.mode === 'local' ? this.localCatalogIdentity : this.base; }
 
-        clear() {
+        resetSession() {
             this.generation++;
             this.caller = null;
             this.authStatus = null;
@@ -81,6 +85,10 @@
             this.failedImages = new WeakMap();
             this.token = null;
             this.info = null;
+        }
+
+        clear() {
+            this.resetSession();
             this.localCatalogIdentity = null;
             this.catalogLabel = '';
             this.setState('disconnected', 'Disconnected.');
@@ -321,7 +329,11 @@
                     !img.isConnected || img.getAttribute('data-catalog-media') !== key) return;
                 // A slow/missing cover must not hide the catalog or ask for a
                 // password again. A real 401 still invalidates the session.
-                const response = await this.fetch(this.mediaPath(key), { background: true });
+                const scoped = img.dataset.coverContent;
+                if (scoped && !/^\/api\/items\/[1-9]\d*\/covers\/[a-zA-Z0-9-]+\/content$/.test(scoped)) {
+                    throw new Error('Invalid item cover path');
+                }
+                const response = await this.fetch(scoped || this.mediaPath(key), { background: true });
                 if (!response.ok) throw new Error('Image unavailable');
                 const blob = await response.blob();
                 if (epoch !== this.generation || !img.isConnected) return;

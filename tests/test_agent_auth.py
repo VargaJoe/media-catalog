@@ -22,7 +22,7 @@ from sqlalchemy import event
 
 from api.agent_auth import AgentAuth, MAX_REGISTRY_BYTES, validate_registry
 from api.auth import COOKIE_NAME, OwnerAuth, hash_password, install_owner_auth
-from domain.models import ItemPersonCreate, MediaItemCreate, PersonCreate
+from domain.models import ItemPersonCreate, MediaItemCreate, MediaItemUpdate, PersonCreate
 from infrastructure.sqlite_item_repository import SQLiteItemRepository
 from infrastructure.sqlite_item_person_repository import SQLiteItemPersonRepository
 from infrastructure.sqlite_person_repository import SQLitePersonRepository
@@ -510,6 +510,20 @@ class AgentAuthTests(unittest.TestCase):
         self.assertEqual(result.status_code, 403, result.text)
         self.assertEqual(self.items.get_by_id(game.id).covers, before)
         retained = '[{"path":"covers/two.png", "role":"alternate"}]'
+        self.document["credentials"][0]["permissions"] = {"game": ["update"], "book": ["delete"]}
+        self.save()
+        for value in (retained, None, "[]", '["covers/one.png", "covers/one.png"]'):
+            result = self.client.put(route, headers=self.headers, json={"covers": value})
+            self.assertEqual(result.status_code, 403, result.text)
+        self.assertEqual(self.items.get_by_id(game.id).covers, before)
+        reordered = json.dumps(json.loads(before)[::-1])
+        result = self.client.put(route, headers=self.headers, json={"covers": reordered})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.items.update(game.id, MediaItemUpdate(covers=json.dumps([*json.loads(before), "covers/one.png"])))
+        result = self.client.put(route, headers=self.headers, json={"covers": before})
+        self.assertEqual(result.status_code, 403, result.text)
+        self.document["credentials"][0]["permissions"] = {"game": ["update", "delete"]}
+        self.save()
         result = self.client.put(route, headers=self.headers, json={"covers": retained})
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(json.loads(result.json()["covers"]), json.loads(retained))

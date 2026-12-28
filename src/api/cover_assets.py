@@ -1,5 +1,6 @@
 """Scoped cover routes with bounded multipart input and byte-preserving storage."""
 import asyncio
+import json
 from typing import Annotated
 from uuid import UUID
 
@@ -14,13 +15,15 @@ from starlette.formparsers import MultiPartParser
 from starlette.requests import ClientDisconnect
 
 from api.agent_auth import agent_identity
-from domain.cover_assets import (CoverError, CoverList, CoverReceipt, CoverUploadOptions,
+from domain.cover_assets import (CoverActionReceipt, CoverError, CoverList, CoverReceipt,
+                                 CoverSelection, CoverUploadOptions,
                                  MAX_COVER_BYTES, MAX_MULTIPART_BYTES)
 from infrastructure.cover_repository import CoverRepository
 from infrastructure.cover_validation import validate_cover
 
 BODY_TIMEOUT_SECONDS = 30
 MAX_OPTIONS_BYTES = 16 * 1024
+MAX_ACTION_BYTES = 4096
 _PRIVATE_HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
 
 
@@ -78,7 +81,14 @@ def _request_uuid(value):
         raise CoverError(422, "invalid_request_id", "A canonical UUID request identifier is required") from None
 
 
-async def _body(request):
+def _idempotency_key(request):
+    keys = request.headers.getlist("idempotency-key")
+    if len(keys) != 1:
+        raise CoverError(422, "invalid_request_id", "One Idempotency-Key UUID header is required")
+    return _request_uuid(keys[0])
+
+
+async def _body(request, content_type="multipart/form-data", limit=MAX_MULTIPART_BYTES):
     lengths = request.headers.getlist("content-length")
     if len(lengths) > 1:
         raise CoverError(422, "invalid_payload", "Invalid request size")
@@ -86,21 +96,21 @@ async def _body(request):
         length = lengths[0]
         if not length.isascii() or not length.isdecimal() or len(length) > 20:
             raise CoverError(422, "invalid_payload", "Invalid request size")
-        if int(length) > MAX_MULTIPART_BYTES:
-            raise CoverError(413, "cover_too_large", "Cover multipart request exceeds its size limit")
-    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "multipart/form-data":
-        raise CoverError(415, "invalid_content_type", "Use multipart/form-data with one file field")
+        if int(length) > limit:
+            raise CoverError(413, "cover_too_large", "Cover request exceeds its size limit")
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != content_type:
+        raise CoverError(415, "invalid_content_type", f"Use {content_type}")
     data = bytearray()
     try:
         async with asyncio.timeout(BODY_TIMEOUT_SECONDS):
             async for chunk in request.stream():
-                if len(data) + len(chunk) > MAX_MULTIPART_BYTES:
-                    raise CoverError(413, "cover_too_large", "Cover multipart request exceeds its size limit")
+                if len(data) + len(chunk) > limit:
+                    raise CoverError(413, "cover_too_large", "Cover request exceeds its size limit")
                 data.extend(chunk)
     except TimeoutError:
-        raise CoverError(408, "request_timeout", "Cover upload exceeded its time limit") from None
+        raise CoverError(408, "request_timeout", "Cover request exceeded its time limit") from None
     except ClientDisconnect:
-        raise CoverError(400, "invalid_payload", "Cover upload was interrupted") from None
+        raise CoverError(400, "invalid_payload", "Cover request was interrupted") from None
     return bytes(data)
 
 
@@ -149,6 +159,21 @@ async def _multipart(request):
                 file.close()
 
 
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate JSON field")
+    return fields
+
+
+_ACTION_SCHEMA = {
+    "parameters": [{"name": "Idempotency-Key", "in": "header", "required": True,
+                    "schema": {"type": "string", "format": "uuid"}}],
+    "requestBody": {"required": True, "content": {
+        "application/json": {"schema": CoverSelection.model_json_schema()}}},
+}
+
+
 _UPLOAD_SCHEMA = {
     "parameters": [{"name": "Idempotency-Key", "in": "header", "required": True,
                     "schema": {"type": "string", "format": "uuid"},
@@ -176,10 +201,7 @@ def create_cover_router(get_repository, media_dir):
         allowed, principal = _permissions(request, "update")
         covers = CoverRepository(repo, media_dir)
         await run_in_threadpool(covers.preflight, item_id, allowed)
-        keys = request.headers.getlist("idempotency-key")
-        if len(keys) != 1:
-            raise CoverError(422, "invalid_request_id", "One Idempotency-Key UUID header is required")
-        request_id = _request_uuid(keys[0])
+        request_id = _idempotency_key(request)
         data, options = await _multipart(request)
         validated = await run_in_threadpool(validate_cover, data)
         result = await run_in_threadpool(covers.upload, item_id, data, validated, options,
@@ -187,6 +209,29 @@ def create_cover_router(get_repository, media_dir):
         if result.replayed:
             response.status_code = 200
         return result
+
+    async def apply_action(item_id, request, repo, action):
+        allowed, principal = _permissions(request, "delete" if action == "unlink" else "update")
+        covers = CoverRepository(repo, media_dir)
+        await run_in_threadpool(covers.preflight, item_id, allowed)
+        request_id = _idempotency_key(request)
+        data = await _body(request, "application/json", MAX_ACTION_BYTES)
+        try:
+            selection = CoverSelection.model_validate(json.loads(data, object_pairs_hook=_unique_fields))
+        except (ValidationError, ValueError, RecursionError):
+            raise CoverError(422, "invalid_payload", "Invalid cover selection") from None
+        return await run_in_threadpool(covers.apply_action, item_id, action, selection,
+                                       request_id, principal, allowed)
+
+    @router.post("/api/items/{item_id}/covers/primary", response_model=CoverActionReceipt,
+                 openapi_extra=_ACTION_SCHEMA)
+    async def set_primary_cover(item_id: item_path, request: Request, repo=Depends(get_repository)):
+        return await apply_action(item_id, request, repo, "primary")
+
+    @router.post("/api/items/{item_id}/covers/unlink", response_model=CoverActionReceipt,
+                 openapi_extra=_ACTION_SCHEMA)
+    async def unlink_cover(item_id: item_path, request: Request, repo=Depends(get_repository)):
+        return await apply_action(item_id, request, repo, "unlink")
 
     @router.get("/api/items/{item_id}/covers", response_model=CoverList)
     async def list_covers(item_id: item_path, request: Request, repo=Depends(get_repository)):

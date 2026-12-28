@@ -41,3 +41,38 @@ test('path and title text cannot create elements or escape attributes', () => {
     assert.match(html, /&quot; autofocus onfocus=&quot;alert\(1\)&quot;&gt;&lt;script&gt;&amp;/);
     assert.match(html, /data-cover-paths="\[&quot;covers\//);
 });
+
+const {Manager, permissions, imageType} = require('../static/cover-manager.js');
+
+test('cover picker checks signature independently of extension and service permissions',()=>{
+    assert.equal(imageType(Uint8Array.of(255,216,255)),'image/jpeg');
+    assert.equal(imageType(Uint8Array.of(137,80,78,71,13,10,26,10)),'image/png');
+    assert.equal(imageType(Buffer.from('RIFFxxxxWEBP')),'image/webp');
+    assert.equal(imageType(Buffer.from('GIF89a')),'');
+    assert.equal(permissions({caller:{type:'agent'}},'movie','update'),false);
+    const client={caller:{type:'agent',permissions:{movie:['read','update'],book:['read','delete']}}};
+    assert.equal(permissions(client,'movie','update'),true);
+    assert.equal(permissions(client,'movie','delete'),false);
+    assert.equal(permissions(client,'book','update'),false);
+    assert.equal(permissions(client,'book','delete'),true);
+});
+
+test('a late cover upload acknowledgement cannot issue reads or mutate another catalog',async()=>{
+    let reply;
+    const calls=[];
+    const client={generation:1,state:'ready',catalogIdentity:'first',info:{scoped_covers:1,cover_actions:1},
+        fetch:path=>{calls.push(path);return new Promise(resolve=>{reply=resolve;});}};
+    const host={isConnected:true,dataset:{},addEventListener(){},setAttribute(){},querySelector(){return null;}};
+    let changes=0;
+    const manager=new Manager(client,host,'book',5,()=>changes++,'a'.repeat(32));
+    manager.pending={key:'fixture',action:'upload',upload:true,options:'{}',file:new Blob(['fixture'])};
+    const sent=manager.send();
+    client.generation++;
+    client.catalogIdentity='other';
+    reply({ok:true,status:201,json:async()=>({request_id:'fixture',item_id:5,asset_id:'asset'})});
+    await sent;
+    await manager.send();
+    assert.deepEqual(calls,['/api/items/5/covers/upload']);
+    assert.equal(changes,0);
+    assert.equal(manager.pending.receipt,undefined);
+});

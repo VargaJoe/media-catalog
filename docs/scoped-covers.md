@@ -2,13 +2,16 @@
 
 The same cover service works for every supported media type. Browser, Windows
 and Android servers expose the common Python API. `GET /api/server-info`
-advertises `scoped_covers: 1` when this service is available.
+advertises `scoped_covers: 1` for upload and reads, and `cover_actions: 1`
+for revision-checked primary selection and unlink.
 
 ## Operations and permissions
 
 | Method and route | Required permission on the current item type |
 | --- | --- |
 | `POST /api/items/{id}/covers/upload` | `update` |
+| `POST /api/items/{id}/covers/primary` | `update` |
+| `POST /api/items/{id}/covers/unlink` | `delete` |
 | `GET /api/items/{id}/covers` | `read` |
 | `GET /api/items/{id}/covers/{cover_id}/content` | `read` |
 | `GET /api/items/{id}/cover-operations/{request_id}` | `update`, own operation only |
@@ -19,8 +22,10 @@ It does not need general access to the media directory. Existing owner upload
 and remote-search operations retain their separate permission boundary.
 
 Scoped core item creation starts without image references. Core item updates
-may reorder or remove references already on that item; attach new images through
-the upload service. Owner catalogue editing retains its existing workflow.
+may reorder existing references. Removing even one occurrence through an item
+update also requires `delete` on both the current and resulting media types.
+Attach new images through the upload service. Owner catalogue editing retains
+its existing workflow.
 
 Upload multipart fields are exactly one `file` and an optional `options` JSON
 string. The `Idempotency-Key` header must be a UUID generated before sending.
@@ -55,6 +60,17 @@ Deletion followed by integer item-ID reuse cannot recover an old attachment.
 
 ## Existing covers and deliberate primary changes
 
+Servers with `cover_actions: 1` return an opaque `item_instance` in item
+records and cover lists. Keep it with the original item and check it against
+every cover list, including the first one fetched after creation. If they
+differ, stop and reopen the item. SQLite can reuse a deleted item's numeric ID.
+
+The opaque list `revision` binds both that instance and the stored cover list.
+Supply `expected_revision` for append uploads as well as replacements to reject
+a delayed first delivery after deletion or a concurrent edit. Legacy append
+uploads without this option still target the item currently at that ID.
+After a server upgrade, refresh any list fetched using an earlier revision format.
+
 An upload appends by default, preserving the existing primary image, order,
 relative paths and dictionary metadata. An empty list naturally gets a primary
 image. Identical bytes already managed on that item can reuse the attachment.
@@ -72,10 +88,48 @@ A changed cover state returns HTTP 409. Promotion retains the previous image as
 another cover; it does not overwrite its file. A successful replay never moves a
 cover again, even if another editor has since changed the list.
 
+## Selecting or unlinking an existing cover
+
+Read the current list and keep the revision, zero-based position and exact
+`id` of the selected entry together. A path may occur more than once, with
+different metadata but the same ID. Ask the user to confirm the selected
+occurrence before unlinking it. Send exactly these three JSON fields, using
+a fresh UUID per action.
+
+```text
+POST /api/items/42/covers/primary
+Authorization: Bearer <client credential>
+Idempotency-Key: <new UUID>
+Content-Type: application/json
+
+{"expected_revision":"<list revision>","position":1,"cover_id":"<covers[1].id>"}
+```
+
+`primary` moves the entire selected entry to the front. `unlink` accepts the
+same request format at `/api/items/42/covers/unlink` and removes just that entry.
+The first remaining entry becomes primary. Both actions preserve the relative
+order and metadata of all other entries. Neither action deletes files. When
+the final reference to a managed image disappears, the upload receipt and
+content URL return HTTP 410.
+
+Both actions return HTTP 200 with `item_id`, `request_id`, `action`, the resulting
+`revision` and `replayed`. After a lost response, repeat the same POST with the
+original UUID and selection. A replay returns the stored result with
+`replayed: true`, even after subsequent list edits. Refresh the list for its
+current state. The GET operation receipt endpoint is for uploads only.
+
+A stale revision, a mismatched selection or reuse of a UUID by the same caller
+for a different cover operation returns HTTP 409. Refresh the list and review
+the selection before issuing a new request. An action receipt cannot be used
+for another item that reuses a deleted item's numeric ID.
+
 ## Storage, recovery and backups
 
 Managed images use immutable generated relative paths under `covers/`. Asset
 metadata and durable operation receipts are stored in additive database tables.
+Existing records receive a stable instance once during database initialization.
+An insert trigger assigns each new item its own instance, independent of title,
+media type, tracking links and cover paths. Reading covers never allocates one.
 The service rechecks the actual item type within its write transaction. Reads
 check that an image is still linked to that item and that the file's bytes match
 the recorded digest. Responses never expose filesystem paths or other clients'
@@ -102,5 +156,4 @@ retries, concurrent requests, stale revisions, deleted targets and backup restor
 `tests/scoped_covers_tcp.py` exercises the compiled service over a real local TCP
 endpoint with generated fixture credentials. It accepts no default catalogue.
 
-Shared browser and native cover controls and public-URL import are separate
-follow-up increments.
+Public-URL import is separate from these item-scoped operations.

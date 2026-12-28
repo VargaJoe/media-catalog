@@ -131,6 +131,7 @@ app.include_router(create_photo_router(get_item_repository, MEDIA_DIR))
 app.include_router(create_game_library_router(get_item_repository))
 app.include_router(create_cover_router(get_item_repository, MEDIA_DIR))
 app.state.scoped_covers = 1
+app.state.cover_actions = 1
 app.state.cover_list_guard = 1
 from api.tracking import create_tracking_router
 app.include_router(create_tracking_router(get_item_repository))
@@ -428,7 +429,8 @@ def update_item(item_id: int, item: MediaItemUpdate, repo: ItemRepository = Depe
         proposed_type = item.media_type if "media_type" in item.model_fields_set else existing.media_type
         require_agent_media_type(request, proposed_type, existing_type=existing.media_type)
     try:
-        updated_item = (repo.update(item_id, item, allowed_media_types=credential.types_for("update"))
+        updated_item = (repo.update(item_id, item, allowed_media_types=credential.types_for("update"),
+                                    cover_delete_types=credential.types_for("delete"))
                         if credential is not None else repo.update(item_id, item))
     except PermissionError as error:
         raise HTTPException(403, str(error)) from error

@@ -263,8 +263,9 @@ class ImportVolumeMembersTests(unittest.TestCase):
         # Reconstruct the historical eight-table catalog, rather than counting
         # the additive tracking/game/cover tables from the current initializer.
         with closing(sqlite3.connect(self.database)) as connection, connection:
+            connection.execute('DROP TRIGGER item_instance_insert')
             for name in ('game_profiles', 'game_source_identities', 'game_ownerships',
-                         'cover_operations', 'cover_assets'):
+                         'cover_actions', 'cover_operations', 'cover_assets', 'item_instances'):
                 connection.execute(f'DROP TABLE "{name}"')
             objects = connection.execute("SELECT type,name FROM sqlite_schema WHERE name LIKE 'tracking_%' AND type IN ('trigger','table') ORDER BY type DESC").fetchall()
             for kind, name in objects:

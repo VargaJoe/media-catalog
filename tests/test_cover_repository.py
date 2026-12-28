@@ -14,7 +14,7 @@ from uuid import uuid4
 from PIL import Image, PngImagePlugin
 from sqlalchemy import event
 
-from domain.cover_assets import CoverError, CoverUploadOptions
+from domain.cover_assets import CoverError, CoverSelection, CoverUploadOptions
 from domain.models import MediaItemCreate, MediaItemUpdate
 from infrastructure.catalog_backup import create_backup, restore_backup, verify_backup
 from infrastructure.cover_repository import CoverRepository
@@ -62,6 +62,96 @@ class CoverRepositoryTests(unittest.TestCase):
         with self.repo.SessionLocal() as db:
             return db.get(MediaItemModel, self.item.id).covers
 
+    def selection(self, position):
+        state = self.covers.list(self.item.id)
+        return CoverSelection(expected_revision=state.revision, position=position,
+                              cover_id=state.covers[position].id)
+
+    def test_action_rechecks_type_principal_and_deleted_item_identity(self):
+        self.upload()
+        key = uuid4()
+        args = (self.item.id, "primary", self.selection(0), key)
+        for principal in ("one", "two"):
+            self.assertFalse(self.covers.apply_action(*args, principal, {"game"}).replayed)
+        self.covers.preflight(self.item.id, {"game"})
+        self.repo.update_media_type(self.item.id, "movie")
+        for principal in ("one", "new"):
+            self.assert_error(403, "media_type_forbidden", self.covers.apply_action, *args, principal, {"game"})
+        self.assertTrue(self.repo.delete(self.item.id))
+        replacement = self.repo.create(MediaItemCreate(title="Reused integer", media_type="game"))
+        self.assertEqual(replacement.id, self.item.id)
+        self.assert_error(410, "cover_detached", self.covers.apply_action, *args, "one", {"game"})
+
+    def test_concurrent_unlink_retries_remove_one_occurrence(self):
+        self.repo.update(self.item.id, MediaItemUpdate(covers='["a.png","a.png","a.png"]'))
+        args = (self.item.id, "unlink", self.selection(1), uuid4(), "fixture-agent")
+        ready = threading.Barrier(4)
+
+        def unlink(_):
+            ready.wait(timeout=10)
+            return self.covers.apply_action(*args)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(unlink, range(4)))
+        self.assertEqual(sum(result.replayed for result in results), 3)
+        self.assertEqual(len({result.revision for result in results}), 1)
+        self.assertEqual(json.loads(self.raw_covers()), ["a.png", "a.png"])
+
+    def test_first_delivery_after_id_reuse_rejects_empty_and_identical_legacy_lists(self):
+        for raw in (None, '["a.png","b.png"]'):
+            self.repo.update(self.item.id, MediaItemUpdate(covers=raw))
+            state = self.covers.list(self.item.id)
+            selected = self.selection(1) if raw else None
+            self.assertTrue(self.repo.delete(self.item.id))
+            replacement = self.repo.create(MediaItemCreate(title=self.item.title, media_type="game", covers=raw))
+            self.assertEqual(replacement.id, self.item.id)
+            actual = self.covers.list(self.item.id)
+            self.assertEqual(state.covers, actual.covers)
+            self.assertNotEqual(state.item_instance, actual.item_instance)
+            self.assertNotEqual(state.revision, actual.revision)
+            for primary in (False, True):
+                options = CoverUploadOptions(expected_revision=state.revision, replace_primary=primary)
+                self.assert_error(409, "cover_revision_conflict", self.upload, options=options)
+            if selected:
+                for action in ("primary", "unlink"):
+                    self.assert_error(409, "cover_revision_conflict", self.covers.apply_action,
+                                      self.item.id, action, selected, uuid4(), "fixture-agent")
+            self.assertEqual(self.raw_covers(), raw)
+            self.assertFalse(self.media.exists())
+
+    def test_existing_catalog_backfills_once_and_gets_do_not_write(self):
+        receipt = self.upload()
+        original = self.raw_covers()
+        self.repo.engine.dispose()
+        with closing(sqlite3.connect(self.db_path)) as db:
+            db.executescript("DROP TRIGGER item_instance_insert; DROP TABLE item_instances;")
+        self.repo = SQLiteItemRepository(str(self.db_path))
+        self.covers = CoverRepository(self.repo, self.media)
+        with closing(sqlite3.connect(self.db_path)) as db:
+            before = db.execute("PRAGMA data_version").fetchone()
+            state = self.covers.list(self.item.id)
+            self.assertRegex(state.item_instance, "^[a-f0-9]{32}$")
+            self.assertEqual(self.repo.get_by_id(self.item.id).item_instance, state.item_instance)
+            self.assertEqual(self.raw_covers(), original)
+            self.assertEqual(self.covers.list(self.item.id), state)
+            self.assertEqual(db.execute("PRAGMA data_version").fetchone(), before)
+        self.repo.engine.dispose()
+        self.repo = SQLiteItemRepository(str(self.db_path))
+        self.covers = CoverRepository(self.repo, self.media)
+        self.assertEqual(self.covers.list(self.item.id), state)
+        self.assertEqual(self.covers.receipt(self.item.id, receipt.request_id, "fixture-agent").asset_id,
+                         receipt.asset_id)
+
+    def test_failed_unlink_commit_rolls_back_receipt_and_tombstones(self):
+        receipt = self.upload()
+        args = (self.item.id, "unlink", self.selection(0), uuid4(), "fixture-agent")
+        with patch.object(self.repo.SessionLocal.class_, "commit", side_effect=RuntimeError("test")):
+            self.assert_error(500, "cover_save_failed", self.covers.apply_action, *args)
+        self.assertEqual(self.covers.content(self.item.id, str(receipt.asset_id)), (self.data, "image/png"))
+        self.assertEqual(self.covers.receipt(self.item.id, receipt.request_id, "fixture-agent").asset_id,
+                         receipt.asset_id)
+        self.assertFalse(self.covers.apply_action(*args).replayed)
+
     def test_append_preserves_legacy_strings_objects_order_and_bytes(self):
         legacy = ["covers/legacy.jpg", {"path": "covers/legacy.png", "caption": "Kept", "unknown": [1, False]}]
         raw = json.dumps(legacy, indent=3)
@@ -71,7 +161,8 @@ class CoverRepositoryTests(unittest.TestCase):
         self.assertEqual((self.media / receipt.path).read_bytes(), self.data)
         self.assertEqual(self.covers.content(self.item.id, str(receipt.asset_id), {"game"}), (self.data, "image/png"))
         listed = self.covers.list(self.item.id, {"game"})
-        self.assertEqual(listed.revision, hashlib.sha256(self.raw_covers().encode()).hexdigest())
+        self.assertEqual(listed.item_instance, self.item.item_instance)
+        self.assertRegex(listed.revision, "^[a-f0-9]{64}$")
         self.assertEqual([cover.path for cover in listed.covers], [*map(lambda entry: entry if isinstance(entry, str) else entry["path"], legacy), receipt.path])
         self.assertEqual(listed.covers[0].id, "legacy-" + hashlib.sha256(legacy[0].encode()).hexdigest())
         self.assertTrue(listed.covers[0].is_primary)
@@ -335,6 +426,9 @@ class CoverRepositoryTests(unittest.TestCase):
     def test_backup_restore_preserves_bytes_and_durable_receipts(self):
         key = uuid4()
         receipt = self.upload(request_id=key)
+        self.upload(self.image("green"))
+        args = (self.item.id, "primary", self.selection(1), uuid4(), "fixture-agent")
+        action = self.covers.apply_action(*args)
         package = self.root / "synthetic-backup.zip"
         create_backup(self.db_path, self.media, package)
         verify_backup(package)
@@ -343,8 +437,10 @@ class CoverRepositoryTests(unittest.TestCase):
         restored_repo = SQLiteItemRepository(str(restored / "library.db"))
         try:
             covers = CoverRepository(restored_repo, restored / "media")
+            self.assertEqual(covers.list(self.item.id), self.covers.list(self.item.id))
             self.assertEqual(covers.content(self.item.id, str(receipt.asset_id)), (self.data, "image/png"))
             self.assertEqual(covers.receipt(self.item.id, key, "fixture-agent").asset_id, receipt.asset_id)
+            self.assertEqual(covers.apply_action(*args), action.model_copy(update={"replayed": True}))
             with closing(sqlite3.connect(restored / "library.db")) as db:
                 self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
         finally:

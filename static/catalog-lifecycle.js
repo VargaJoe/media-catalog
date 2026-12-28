@@ -3,6 +3,9 @@
     'use strict';
     root.catalogCanLeave = () => {
         const form = document.querySelector('#book-form-container.active form, #person-form-container form');
+        const manager = root.app?.coverManager;
+        if (manager?.busy || form?.dataset.saving) return false;
+        if (manager?.pending) return root.confirm('A képművelet ellenőrzése nem fejeződött be. Kilépéskor az újrapróbálás és a nem mentett módosítások elvesznek. Folytatod?');
         const pending = root.app?.importInProgress || root.app?.clz?.busy || root.app?.photoIntake?.active;
         return !(form || pending) || root.confirm('Elveted a megnyitott szerkesztést / megszakítod a műveletet? A már elküldött mentés eredményét újranyitás után ellenőrizd.');
     };
@@ -138,12 +141,12 @@
 
         async function reconnect() {
             if (android && active?.mode === 'local' && bridge.recover_catalog && client.state === 'unavailable') {
-                await apply(await bridge.recover_catalog());
+                await apply(await bridge.recover_catalog(), true);
             } else if (active) await connect();
-            if (client.state === 'ready' && launched && root.app && !document.getElementById('edit-item-form')) root.app.handleRouteChange();
+            if (client.state === 'ready' && launched && root.app && !document.querySelector('#edit-item-form, #book-form-container .cover-manager')) root.app.handleRouteChange();
         }
 
-        async function apply(value) {
+        async function apply(value, recovering = false) {
             session = value;
             const display = value.preferences;
             if (display) {
@@ -165,7 +168,7 @@
                 return;
             }
             if (active.mode === 'local') {
-                client.setLocalConnection(value.connection);
+                client.setLocalConnection(value.connection, recovering);
             } else {
                 client.setServer(active.url);
                 $('server-url').value = active.url;
