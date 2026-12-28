@@ -223,6 +223,8 @@ def install_owner_auth(app: FastAPI, auth: OwnerAuth, *, agent_auth: AgentAuth |
             info["creator_summary"] = app.state.creator_summary
         if getattr(app.state, "scoped_covers", False):
             info["scoped_covers"] = app.state.scoped_covers
+        if getattr(app.state, "cover_actions", False):
+            info["cover_actions"] = app.state.cover_actions
         if getattr(app.state, "cover_list_guard", False):
             info["cover_list_guard"] = app.state.cover_list_guard
         return info

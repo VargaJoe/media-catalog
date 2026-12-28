@@ -1,4 +1,5 @@
 """Contracts for scoped, byte-preserving media cover attachments."""
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -57,8 +58,26 @@ class CoverInfo(CoverContract):
 
 class CoverList(CoverContract):
     item_id: int
+    item_instance: str
     revision: str
     covers: list[CoverInfo]
+
+
+CoverAction = Literal["primary", "unlink"]
+
+
+class CoverSelection(CoverContract):
+    expected_revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    position: int = Field(strict=True, ge=0)
+    cover_id: str = Field(min_length=1, max_length=128)
+
+
+class CoverActionReceipt(CoverContract):
+    item_id: int
+    request_id: UUID
+    action: CoverAction
+    revision: str
+    replayed: bool = False
 
 
 class CoverReceipt(CoverContract):

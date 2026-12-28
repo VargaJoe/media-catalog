@@ -60,6 +60,57 @@ abstract class CatalogUiTestSupport {
 /** Existing shared UI + real Capacitor bridge + complete native local API. */
 @RunWith(AndroidJUnit4.class)
 public class CatalogLifecycleBridgeTest extends CatalogUiTestSupport {
+    @Test public void coverManagementUsesLocalCatalogAndRetainsOtherImages() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        CatalogStore store = new CatalogStore(context);
+        store.close();
+        JSONObject catalog = new CatalogDocuments(context).create("Covers " + java.util.UUID.randomUUID().toString().substring(0, 8));
+        store.activate(catalog);
+        store.setResume(true);
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            await(scenario, "window.catalogClient?.state==='ready' && !!window.app");
+            assertEquals("local", new JSONTokener(evaluate(scenario, "catalogClient.mode")).nextValue());
+            async(scenario,
+                "const r=await catalogClient.fetch('/api/items',{method:'POST',headers:{'Content-Type':'application/json'}," +
+                "body:JSON.stringify({media_type:'movie',title:'Cover fixture'})});" +
+                "if(!r.ok)throw Error('Create failed');const item=await r.json();" +
+                "await app.render('library');await app.startEditItem(item.id);" +
+                "document.querySelector('.tab-button[onclick*=covers]').click();return true;");
+            await(scenario, "app.coverManager?.state==='ready'");
+            assertEquals(true, async(scenario,
+                "const manager=app.coverManager;" +
+                "window.chooseTestCover=async color=>{const c=document.createElement('canvas');c.width=c.height=4;" +
+                "const g=c.getContext('2d');g.fillStyle=color;g.fillRect(0,0,4,4);" +
+                "const blob=await new Promise(resolve=>c.toBlob(resolve,'image/png'));" +
+                "await app.coverManager.choose(new File([blob],'test.png',{type:'image/png'}));};" +
+                "await chooseTestCover('green');const original=catalogClient.fetch;" +
+                "catalogClient.fetch=async function(...args){const result=await original.apply(this,args);" +
+                "if(args[0].endsWith('/covers/upload')&&result.ok)throw Error('Response lost');return result;};" +
+                "try{await manager.handle('upload');}finally{catalogClient.fetch=original;}" +
+                "window.testKey=manager.pending.key;catalogClient.setState('unavailable','Offline');" +
+                "document.getElementById('connection-retry').click();return !!testKey;"));
+            await(scenario, "catalogClient.state==='ready' && app.coverManager?.active()");
+            assertEquals(true, async(scenario,
+                "const manager=app.coverManager;" +
+                "if(manager.pending?.key!==testKey||!manager.selection)throw Error('Lost pending upload');" +
+                "await manager.handle('retry');" +
+                "if(manager.state!=='success'||manager.list.covers.length!==1)throw Error('Retry failed');" +
+                "await chooseTestCover('blue');await manager.handle('upload');" +
+                "if(manager.state!=='success')throw Error(manager.message);" +
+                "const [first,second]=manager.list.covers;await manager.handle('primary',1);" +
+                "if(manager.list.covers[0].id!==second.id)throw Error('Promotion failed');" +
+                "const confirm=window.confirm;window.confirm=()=>true;" +
+                "try{await manager.handle('unlink',1);}finally{window.confirm=confirm;}" +
+                "const check=await catalogClient.fetch(second.content_url);" +
+                "const ok=check.ok && (await check.arrayBuffer()).byteLength>30 && manager.state==='success' && " +
+                "manager.list.covers.length===1 && manager.list.covers[0].id===second.id && first.id!==second.id;" +
+                "app.hideForm();await catalogLifecycle.bridge.close_catalog();return ok;"));
+        } finally {
+            store.close();
+            store.setResume(false);
+        }
+    }
+
     @Test public void openDialogCanSelectManagedCatalogOutsideRecentHistory() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         CatalogDocuments documents = new CatalogDocuments(context);

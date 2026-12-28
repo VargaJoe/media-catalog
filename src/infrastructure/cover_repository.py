@@ -4,6 +4,7 @@ import json
 import os
 import re
 import stat
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -11,10 +12,11 @@ from uuid import UUID, uuid4
 from sqlalchemy import text
 
 from domain.cover_assets import (
-    CoverError, CoverInfo, CoverList, CoverReceipt, CoverUploadOptions,
+    CoverAction, CoverActionReceipt, CoverError, CoverInfo, CoverList, CoverReceipt,
+    CoverSelection, CoverUploadOptions,
     MAX_COVER_BYTES, SUPPORTED_COVER_FORMATS, ValidatedCover,
 )
-from infrastructure.models import CoverAssetModel, CoverOperationModel, MediaItemModel
+from infrastructure.models import CoverActionModel, CoverAssetModel, CoverOperationModel, MediaItemModel
 
 
 def _paths(covers):
@@ -37,18 +39,22 @@ def _parse_covers(raw):
     return covers
 
 
-def require_scoped_cover_paths(raw, existing_raw=None):
+def require_scoped_cover_paths(raw, existing_raw=None, *, can_remove=False):
     """Keep scoped core CRUD limited to references already on that item."""
     try:
-        proposed = set(_paths(_parse_covers(raw)))
+        proposed = Counter(_paths(_parse_covers(raw)))
     except CoverError:
         raise PermissionError("Use the scoped cover upload service for new attachments") from None
     try:
-        existing = set(_paths(_parse_covers(existing_raw)))
+        existing = Counter(_paths(_parse_covers(existing_raw)))
     except CoverError:
-        existing = set()
+        if not can_remove:
+            raise PermissionError("Removing cover references requires delete permission") from None
+        existing = Counter()
     if proposed - existing:
         raise PermissionError("Use the scoped cover upload service for new attachments")
+    if not can_remove and existing - proposed:
+        raise PermissionError("Removing cover references requires delete permission")
 
 
 def tombstone_detached_cover_assets(db, item_id, raw_covers, media_type=None):
@@ -89,8 +95,11 @@ class CoverRepository:
             self._item(db, item_id, allowed_types)
 
     @staticmethod
-    def _revision(raw):
-        return hashlib.sha256((raw or "").encode("utf-8")).hexdigest()
+    def _revision(item):
+        if not item.item_instance:
+            raise CoverError(409, "invalid_cover_state", "Catalog item identity is unavailable")
+        # Bind even an empty list to the exact item originally selected by the caller.
+        return hashlib.sha256((item.item_instance + "\0" + (item.covers or "")).encode("utf-8")).hexdigest()
 
     @staticmethod
     def _url(item_id, cover_id):
@@ -204,6 +213,73 @@ class CoverRepository:
         self._read(asset.path, asset)
         return CoverReceipt.model_validate_json(operation.receipt_json).model_copy(update={"replayed": True})
 
+    def _checked_assets(self, db, item_id, paths):
+        assets = {asset.path: asset for asset in db.query(CoverAssetModel).filter(
+            CoverAssetModel.path.in_(paths))}
+        for path in paths:
+            self._path(path)
+            asset = assets.get(path)
+            if asset is None and self._reserved_path(path):
+                raise CoverError(409, "cover_unavailable", "Managed cover identity is unavailable")
+            if asset is not None and (asset.detached or asset.item_id != item_id):
+                raise CoverError(410, "cover_detached", "A previously detached managed cover cannot be reattached")
+        return assets
+
+    def apply_action(self, item_id: int, action: CoverAction, selection: CoverSelection,
+                     request_id: UUID, principal: str, allowed_types=None) -> CoverActionReceipt:
+        if action not in ("primary", "unlink"):
+            raise CoverError(422, "invalid_action", "Unknown cover action")
+        payload = {"item_id": item_id, "action": action, **selection.model_dump()}
+        fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+        key = (str(request_id), principal)
+        try:
+            with self.repo.SessionLocal() as db:
+                db.execute(text("BEGIN IMMEDIATE"))
+                item = self._item(db, item_id, allowed_types)
+                previous = db.get(CoverActionModel, key)
+                if db.get(CoverOperationModel, key) is not None or (
+                        previous is not None and previous.fingerprint != fingerprint):
+                    raise CoverError(409, "idempotency_conflict", "Request ID belongs to another cover operation")
+                if previous is not None:
+                    # The foreign key is cleared on deletion, even if the numeric ID is reused.
+                    if previous.item_id != item_id:
+                        raise CoverError(410, "cover_detached", "The original catalog item was deleted")
+                    return CoverActionReceipt.model_validate_json(previous.receipt_json).model_copy(
+                        update={"replayed": True})
+
+                if selection.expected_revision != self._revision(item):
+                    raise CoverError(409, "cover_revision_conflict", "Covers changed; read the current revision before retrying")
+                entries = _parse_covers(item.covers)
+                paths = _paths(entries)
+                assets = self._checked_assets(db, item_id, paths)
+                position = selection.position
+                if position >= len(entries):
+                    raise CoverError(409, "cover_selection_conflict", "Cover position is no longer available")
+                path = paths[position]
+                cover_id = assets[path].id if path in assets else self._legacy_id(path)
+                if selection.cover_id != cover_id:
+                    raise CoverError(409, "cover_selection_conflict", "Cover identity does not match the position")
+
+                if action == "unlink" or position != 0:
+                    entry = entries.pop(position)
+                    if action == "primary":
+                        entries.insert(0, entry)
+                    item.covers = json.dumps(entries, ensure_ascii=False)
+                    item.last_modified = datetime.now().date()
+                    if action == "unlink":
+                        tombstone_detached_cover_assets(db, item_id, item.covers, item.media_type)
+                receipt = CoverActionReceipt(item_id=item_id, request_id=request_id, action=action,
+                                             revision=self._revision(item))
+                db.add(CoverActionModel(request_id=str(request_id), principal=principal, fingerprint=fingerprint,
+                    item_id=item_id, receipt_json=receipt.model_dump_json(),
+                    created_at=datetime.now(timezone.utc).isoformat()))
+                db.commit()
+                return receipt
+        except CoverError:
+            raise
+        except Exception:
+            raise CoverError(500, "cover_save_failed", "Cover action was not acknowledged; retry the identical request") from None
+
     def upload(self, item_id: int, data: bytes, validated: ValidatedCover, options: CoverUploadOptions,
                request_id: UUID, principal: str, allowed_types: set[str] | None = None) -> CoverReceipt:
         if (len(data) != validated.size_bytes or hashlib.sha256(data).hexdigest() != validated.sha256
@@ -215,23 +291,16 @@ class CoverRepository:
         try:
             with self.repo.SessionLocal() as db:
                 db.execute(text("BEGIN IMMEDIATE"))
+                if db.get(CoverActionModel, (str(request_id), principal)) is not None:
+                    raise CoverError(409, "idempotency_conflict", "Request ID belongs to another cover operation")
                 previous = self._operation(db, item_id, request_id, principal, allowed_types, fingerprint)
                 if previous is not None:
                     return previous
                 item = self._item(db, item_id, allowed_types)
                 covers = _parse_covers(item.covers)
                 # Preserve unsupported or unsafe historical state without overwriting it.
-                for path in _paths(covers):
-                    self._path(path)
-                existing_assets = {asset.path: asset for asset in db.query(CoverAssetModel).filter(
-                    CoverAssetModel.path.in_(_paths(covers)))}
-                for path in _paths(covers):
-                    if self._reserved_path(path) and path not in existing_assets:
-                        raise CoverError(409, "cover_unavailable", "Managed cover identity is unavailable")
-                for existing in existing_assets.values():
-                    if existing.detached or existing.item_id != item_id:
-                        raise CoverError(410, "cover_detached", "A previously detached managed cover cannot be reattached")
-                if options.expected_revision is not None and options.expected_revision != self._revision(item.covers):
+                self._checked_assets(db, item_id, _paths(covers))
+                if options.expected_revision is not None and options.expected_revision != self._revision(item):
                     raise CoverError(409, "cover_revision_conflict", "Covers changed; read the current revision before retrying")
                 tombstone_detached_cover_assets(db, item_id, item.covers)
                 asset = db.query(CoverAssetModel).filter_by(
@@ -287,23 +356,18 @@ class CoverRepository:
             item = self._item(db, item_id, allowed_types)
             entries = _parse_covers(item.covers)
             paths = _paths(entries)
-            assets = {asset.path: asset for asset in db.query(CoverAssetModel).filter(
-                CoverAssetModel.path.in_(paths))}
+            assets = self._checked_assets(db, item_id, paths)
             covers = []
             for position, path in enumerate(paths):
-                self._path(path)
                 asset = assets.get(path)
-                if asset is None and self._reserved_path(path):
-                    raise CoverError(409, "cover_unavailable", "Managed cover identity is unavailable")
-                if asset is not None and (asset.detached or asset.item_id != item_id):
-                    raise CoverError(410, "cover_detached", "A previously detached managed cover cannot be reattached")
                 cover_id = asset.id if asset is not None else self._legacy_id(path)
                 metadata = ({field: getattr(asset, field) for field in (
                     "mime_type", "sha256", "size_bytes", "width", "height", "source_reference")}
                     if asset is not None else {})
                 covers.append(CoverInfo(id=cover_id, path=path, content_url=self._url(item_id, cover_id),
                     managed=asset is not None, is_primary=position == 0, **metadata))
-            result = CoverList(item_id=item_id, revision=self._revision(item.covers), covers=covers)
+            result = CoverList(item_id=item_id, revision=self._revision(item),
+                               item_instance=item.item_instance, covers=covers)
             return result
 
     def content(self, item_id: int, cover_id: str, allowed_types: set[str] | None = None) -> tuple[bytes, str]:

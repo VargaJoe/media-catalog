@@ -40,9 +40,9 @@ WRITE_ROUTES = {
     "DELETE": re.compile(r"/api/items/[0-9]+(?:/ownerships/[A-Za-z0-9._:-]+)?\Z"),
 }
 
-# These item operations use the existing item's update grant, regardless of
-# their HTTP verb. Receipt access never grants access to the rest of the item.
-COVER_UPLOAD_ROUTE = re.compile(r"/api/items/[0-9]+/covers/upload\Z")
+# Cover grants follow the action on the existing item, regardless of HTTP verb.
+COVER_UPDATE_ROUTE = re.compile(r"/api/items/[0-9]+/covers/(?:upload|primary)\Z")
+COVER_UNLINK_ROUTE = re.compile(r"/api/items/[0-9]+/covers/unlink\Z")
 COVER_RECEIPT_ROUTE = re.compile(r"/api/items/[0-9]+/cover-operations/[A-Fa-f0-9-]+\Z")
 
 
@@ -258,7 +258,9 @@ class AgentAuth:
 
     @staticmethod
     def permits(credential: AgentCredential, method: str, path: str):
-        if ((method == "POST" and COVER_UPLOAD_ROUTE.fullmatch(path))
+        if method == "POST" and COVER_UNLINK_ROUTE.fullmatch(path):
+            return bool(credential.types_for("delete"))
+        if ((method == "POST" and COVER_UPDATE_ROUTE.fullmatch(path))
                 or (method in {"GET", "HEAD"} and COVER_RECEIPT_ROUTE.fullmatch(path))):
             return bool(credential.types_for("update"))
         if method in {"GET", "HEAD"}:

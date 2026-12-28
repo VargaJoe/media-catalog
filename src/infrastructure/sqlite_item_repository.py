@@ -35,6 +35,7 @@ class SQLiteItemRepository(GameLibraryMixin, ItemRepository):
             conn.execute(text("PRAGMA foreign_keys=ON"))
             conn.commit()
         self._migrate_schema()
+        self._install_item_instances()
         from infrastructure.tracking_schema import install_tracking
         install_tracking(self.engine)
 
@@ -158,6 +159,26 @@ class SQLiteItemRepository(GameLibraryMixin, ItemRepository):
             ))
             conn.commit()
 
+    def _install_item_instances(self):
+        """Backfill once and assign an identity on every insert, including raw SQL imports."""
+        with self.engine.begin() as conn:
+            if conn.execute(text("SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                                 "AND name='item_instance_insert'")).first():
+                return
+            conn.execute(text("BEGIN IMMEDIATE"))
+            conn.execute(text("""
+                CREATE TRIGGER IF NOT EXISTS item_instance_insert AFTER INSERT ON media_items BEGIN
+                    INSERT INTO item_instances(item_id, instance)
+                    VALUES (NEW.id, lower(hex(randomblob(16))))
+                    ON CONFLICT(item_id) DO UPDATE SET instance=excluded.instance;
+                END
+            """))
+            conn.execute(text("""
+                INSERT INTO item_instances(item_id, instance)
+                SELECT id, lower(hex(randomblob(16))) FROM media_items
+                WHERE NOT EXISTS (SELECT 1 FROM item_instances WHERE item_id = media_items.id)
+            """))
+
     def _get_db(self) -> Session:
         """Get database session."""
         return self.SessionLocal()
@@ -166,6 +187,7 @@ class SQLiteItemRepository(GameLibraryMixin, ItemRepository):
         """Convert SQLAlchemy model to domain model."""
         return MediaItem(
             id=model.id,
+            item_instance=model.item_instance,
             media_type=model.media_type or "book",
             clz_source_id=model.clz_source_id,
             title=model.title,
@@ -567,7 +589,8 @@ class SQLiteItemRepository(GameLibraryMixin, ItemRepository):
             return result
 
     def update(self, item_id: int, item_data: MediaItemUpdate, *,
-               allowed_media_types: Optional[Collection[str]] = None) -> Optional[MediaItem]:
+               allowed_media_types: Optional[Collection[str]] = None,
+               cover_delete_types: Collection[str] = ()) -> Optional[MediaItem]:
         """Update an existing book."""
         with self._get_db() as db:
             # Type changes and permission checks share the mutation's write lock.
@@ -588,7 +611,9 @@ class SQLiteItemRepository(GameLibraryMixin, ItemRepository):
             if 'covers' in update_data:
                 if allowed_media_types is not None:
                     from infrastructure.cover_repository import require_scoped_cover_paths
-                    require_scoped_cover_paths(update_data['covers'], model.covers)
+                    can_remove = (model.media_type in cover_delete_types and
+                                  update_data.get('media_type', model.media_type) in cover_delete_types)
+                    require_scoped_cover_paths(update_data['covers'], model.covers, can_remove=can_remove)
                 update_data['covers'] = self._validate_covers_json(update_data['covers'])
                 from infrastructure.cover_repository import tombstone_detached_cover_assets
                 tombstone_detached_cover_assets(db, item_id, update_data['covers'],
