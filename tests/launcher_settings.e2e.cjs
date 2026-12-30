@@ -405,7 +405,7 @@ async function deadline(operation, milliseconds, message) {
                     assert.equal(await page.locator('#catalog-close').isVisible(), true);
                     assert.equal(await page.locator('#connection-logout').isVisible(), true);
                     assert.deepEqual(await page.locator('#catalog-menu a[data-page]').evaluateAll(links => links.map(link => link.dataset.page)),
-                        ['home', 'library', 'people', 'import', 'settings']);
+                        ['home', 'library', 'people', 'history', 'progress', 'collections', 'import', 'settings']);
                     await page.locator('#catalog-menu a[data-page="settings"]').click();
                     await page.waitForFunction(() => app.currentPage === 'settings');
                     await category('catalog');

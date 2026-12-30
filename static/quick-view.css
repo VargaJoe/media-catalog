@@ -1,0 +1,35 @@
+.settings-content:has(#settings-pane-appearance:not([hidden])) { max-width:none; }
+#quick-view-settings { margin:24px 0; overflow-wrap:anywhere; container-type:inline-size; }
+#quick-view-title { margin:0; font-size:1.15rem; }
+.quick-actions,.quick-tools { display:flex; gap:8px; align-items:center; }
+.quick-actions { flex-wrap:wrap; margin:16px 0; font-size:.875rem; color:var(--entry-muted); }
+.quick-grid { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:24px; align-items:start; }
+.quick-group { border-top:1px solid var(--entry-line); padding:10px 0; }
+.quick-tools { gap:4px; }
+.quick-tools button {
+    background:var(--entry-surface); color:var(--entry-text); border:1px solid var(--entry-line);
+    border-radius:8px; min-width:44px; height:44px; cursor:pointer; font-size:1.15rem; font-weight:600;
+}
+.quick-tools button:disabled { opacity:.4; cursor:default; }
+.quick-tools button:enabled:hover,.quick-group summary:hover { background:var(--entry-soft); }
+.quick-group label { display:flex; align-items:center; gap:9px; cursor:pointer; min-height:44px; }
+.quick-tools label { flex:1; min-width:0; font-weight:600; }
+.quick-group input { margin:0; width:19px; height:19px; flex:none; accent-color:var(--entry-primary); }
+.quick-group details { margin:0 0 0 28px; font-size:.93rem; }
+.quick-group summary { color:var(--entry-primary); cursor:pointer; padding:11px 0; }
+.quick-grid aside {
+    position:sticky; top:calc(var(--catalog-header-height,60px) + 12px);
+    max-height:calc(100dvh - var(--catalog-header-height,60px) - 48px);
+    overflow:auto; scrollbar-width:thin; padding:18px; border-radius:12px;
+    background:var(--catalog-surface); color:var(--catalog-text); border:1px solid var(--catalog-border);
+}
+.quick-grid aside > h5 { margin:3px 0; font-size:1.25rem; }
+.quick-grid aside .settings-help { margin:.75rem 0; color:var(--catalog-muted); }
+.quick-example { font-size:.92rem; }
+.quick-example :is(h3,h5) { margin:16px 0 8px; color:var(--catalog-primary); font-size:1rem; }
+.quick-example :is(.preview-row,p) { margin:0 0 6px; line-height:1.45; }
+body[data-layout="timeline-v1"] .quick-example { padding:1px 12px 12px; background:var(--catalog-soft); border-radius:10px; }
+@container (max-width:640px) {
+    .quick-grid { grid-template-columns:minmax(0,1fr); }
+    .quick-grid aside { position:static; max-height:none; }
+}

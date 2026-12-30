@@ -21,7 +21,10 @@
     <link rel="stylesheet" href="/static/game-library.css?v=1">
     <link rel="stylesheet" href="/static/whole-app.css?v=launcher-settings-1">
     <link rel="stylesheet" href="/static/personal-tracking.css?v=2">
-    <link rel="stylesheet" href="/static/item-details.css?v=1">
+    <link rel="stylesheet" href="/static/item-details.css?v=vmcs1">
+    <link rel="stylesheet" href="/static/skin-settings.css?v=1">
+    <link rel="stylesheet" href="/static/quick-view.css?v=2">
+    <link rel="stylesheet" href="/static/item-rows.css?v=1">
     <link rel="stylesheet" href="/static/cover-manager.css?v=1">
     <link rel="stylesheet" href="/static/cover-viewer.css?v=1">
 </head>
@@ -182,11 +185,37 @@
                     <label for="layout-selector" class="layout-selector-label">Katalógusnézet</label>
                     <select id="layout-selector" class="layout-selector"></select>
                 </div>
+                <div id="skin-settings" hidden>
+                    <div class="skin-summary">
+                        <div id="skin-swatches" aria-hidden="true"></div>
+                        <div><strong id="skin-author"></strong><p id="skin-description"></p></div>
+                    </div>
+                    <div class="skin-actions">
+                        <button class="btn" type="button" id="skin-import">Skin betöltése…</button>
+                        <input type="file" id="skin-file" hidden aria-label="VMCS-csomag">
+                        <button class="btn" type="button" id="skin-export">Skin exportálása</button>
+                        <button class="btn" type="button" id="skin-remove" hidden>Eltávolítás</button>
+                    </div>
+                    <p class="settings-help">A .vmcs fájlt ezen az eszközön tároljuk. Az export a skin alapbeállításait tartalmazza.</p>
+                    <p id="skin-status" role="status"></p>
+                    <div id="skin-review" hidden>
+                        <img id="skin-preview" hidden alt="A skin készítőjének előnézete">
+                        <h4 id="skin-candidate"></h4>
+                        <p id="skin-info"></p>
+                        <div id="skin-sample" aria-label="Polckártyák mintája"></div>
+                        <p id="skin-impact"></p>
+                        <div class="skin-actions">
+                            <button type="button" class="btn" id="skin-apply">Telepítés és használat</button>
+                            <button type="button" class="btn" id="skin-cancel">Mégse</button>
+                        </div>
+                    </div>
+                </div>
                 <label for="appearance-selector">Színmód</label>
                 <select id="appearance-selector"><option value="system">Rendszer szerint</option><option value="light">Világos</option><option value="dark">Sötét</option></select>
-                <p class="settings-help">A Gyűjtemény nézet a saját, elfogadott színpalettáját használja.</p>
+                <p class="settings-help" id="skin-fixed-palette" hidden>Ez a skin minden színmódban ugyanazt a palettát használja.</p>
                 <p class="settings-help">A nézetváltás megőrzi a gyűjtemény tartalmát.</p>
                 </div>
+                <section id="quick-view-settings" aria-labelledby="quick-view-title"></section>
             </section>
             <section id="settings-pane-about" data-settings-pane="about" aria-labelledby="settings-about-title" hidden><h3 id="settings-about-title" tabindex="-1">Névjegy</h3><div class="settings-card" aria-labelledby="settings-version-title"><h4 id="settings-version-title">Az alkalmazásról</h4><p>Kliensverzió: <strong id="client-version"></strong></p><p>Katalógusmotor: <span id="server-version">A szerver nem közli a verzióját.</span></p><p class="settings-help">A helyi katalógus ezen az eszközön, a távoli a kiválasztott szerveren marad.</p>
                 <details><summary>Licencek és szerzői jogok</summary>
@@ -203,13 +232,20 @@
     <script src="/static/client-config.js"></script>
     <script src="/static/catalog-client.js?v=cover-manager-1"></script>
     <script src="/static/catalog-identity.js"></script>
-    <script src="/static/item-details.js?v=1"></script>
+    <script src="/static/item-details.js?v=3"></script>
+    <script src="/static/item-rows.js?v=1"></script>
     <script src="/static/cover-manager.js?v=1"></script>
     <script src="/static/cover-viewer.js?v=1"></script>
-    <script src="/static/layout-manager.js?v=skins-1"></script>
+    <script src="/static/skin-archive.js?v=1"></script>
+    <script src="/static/skin-format.js?v=1"></script>
+    <script src="/static/skin-presets.js?v=1"></script>
+    <script src="/static/skin-library.js?v=1"></script>
+    <script src="/static/layout-manager.js?v=vmcs1"></script>
+    <script src="/static/skin-settings.js?v=1"></script>
+    <script src="/static/quick-view.js?v=vmcs1"></script>
     <script src="/static/catalog-view.js?v=ordering-1"></script>
     <script src="/static/game-library.js?v=1"></script>
-    <script src="/static/app.js?v=cover-manager-1"></script>
+    <script src="/static/app.js?v=vmcs1"></script>
     <script src="/static/enrichment.js?v=source-review-5"></script>
     <script src="/static/photo-recognition.js?v=photo-browser-1"></script>
     <script src="/static/photo-intake.js?v=photo-review-3"></script>
@@ -220,8 +256,8 @@
     <script src="/static/personal-tracking.js?v=2"></script>
     <script src="/static/catalog-entry.js?v=launcher-settings-1"></script>
     <script src="/static/api-keys.js?v=1"></script>
-    <script src="/static/catalog-lifecycle.js?v=cover-manager-1"></script>
-    <script src="/static/android-catalog.js"></script>
-    <script src="/static/connection-ui.js?v=cover-manager-1"></script>
+    <script src="/static/catalog-lifecycle.js?v=vmcs1"></script>
+    <script src="/static/android-catalog.js?v=vmcs1"></script>
+    <script src="/static/connection-ui.js?v=vmcs1"></script>
 </body>
 </html>

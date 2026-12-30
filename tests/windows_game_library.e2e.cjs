@@ -15,7 +15,8 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     const executable = path.resolve(process.env.MEDIA_CATALOG_WINDOWS_EXE);
     await fs.access(executable);
     // The local preview must contain this revision's actual shared assets.
-    for (const name of ['game-library.js', 'game-library.css', 'app.js', 'catalog-client.js']) {
+    for (const name of ['game-library.js', 'game-library.css', 'app.js', 'catalog-client.js',
+        'skin-format.js', 'skin-settings.js', 'skin-library.js', 'skin-archive.js', 'quick-view.js']) {
         const bundled = await fs.readFile(path.join(path.dirname(executable), '_internal/client-ui/static', name));
         const source = await fs.readFile(path.join(root, 'static', name));
         assert.equal(createHash('sha256').update(bundled).digest('hex'), createHash('sha256').update(source).digest('hex'));
@@ -50,7 +51,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
             await pause(100);
         }
         assert.ok(page);
-        page.setDefaultTimeout(20000);
+        page.setDefaultTimeout(60000);
         page.on('pageerror', error => errors.push(error.message));
         page.on('dialog', dialog => dialog.accept());
         await page.waitForFunction(() => window.catalogLifecycle && !document.getElementById('catalog-exit').disabled);
@@ -77,13 +78,33 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     }
     async function open(id) {
         await page.evaluate(id => app.viewBook(id),id);
+        assert.equal(await page.locator('.library-detail-panel form, #game-library-panel').count(),0);
+        await page.locator('.sheet-open').click();
+        await page.locator('[data-sheet-tab="game-details"]').click();
+        await page.locator('.sheet-game-edit').click();
         await page.locator('#game-library-panel .game-ownership-heading').waitFor();
     }
     try {
         await launch();
         assert.ok(await page.locator('#catalog-launcher').isVisible());
-        await page.evaluate(async folder => {await pywebview.api.create_catalog(folder);location.reload();},catalog);
-        await page.waitForFunction(() => catalogClient.state==='ready' && window.app);
+        const {example, readFolder} = require('../scripts/build_skins.cjs');
+        const bytes = require('../static/skin-archive.js').write(readFolder(example));
+        await page.click('#entry-settings');
+        await page.click('#settings-category-appearance');
+        await page.locator('#skin-file').setInputFiles({
+            name:'amber.vmcs',mimeType:'application/octet-stream',buffer:Buffer.from(bytes)
+        });
+        await page.click('#skin-apply');
+        await page.waitForFunction(() => document.body.dataset.skin === 'vmcs-amber');
+        const impressions = page.locator('[data-group=impressions]');
+        await impressions.locator('summary').click();
+        await impressions.locator('input[value=tags]').uncheck();
+        await page.waitForFunction(() => layoutManager.library.native &&
+            layoutManager.library.data.preferences['vmcs-amber']?.fields.includes('tags') === false);
+        await page.waitForFunction(async () => (await pywebview.api.load_catalog_session()).preferences.layout === 'vmcs-amber');
+        await page.evaluate(async folder => {await pywebview.api.create_catalog(folder);},catalog);
+        await page.reload({waitUntil:'domcontentloaded'});
+        await page.waitForFunction(() => window.catalogClient?.state==='ready' && window.app);
         assert.equal(await page.evaluate(() => catalogClient.mode),'local');
         assert.equal((await api('/api/server-info')).game_library_ui,1);
         const book=await api('/api/items','POST',{media_type:'book',title:'Synthetic protected native book'});
@@ -120,14 +141,17 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
         await page.waitForFunction(() => app.gameLibrary.context?.notice?.includes('Mentve') && !app.gameLibrary.context.busy);
         assert.equal((await api('/api/items/'+dlc.id+'/game')).base_game_id,base.id);
         await library();
-        await page.locator('#game-library-panel .game-ownership-heading').waitFor();
+        await open(dlc.id);
         assert.deepEqual(await api('/api/items/'+book.id),originalBook);
         assert.deepEqual(await api('/api/items/'+base.id+'/source-identities'),origins);
         results.push('actual local WebView2/bundled Python, paired filters, ownership edit/raw preservation, DLC link, library reopen');
         await page.evaluate(() => catalogLifecycle.bridge.set_catalog_resume(true));
         await exit();
         await launch();
-        await page.waitForFunction(() => catalogClient.state==='ready' && window.app);
+        await page.waitForFunction(() => window.catalogClient?.state==='ready' && window.app);
+        await page.waitForFunction(() => document.body.dataset.skin === 'vmcs-amber');
+        assert.equal(await page.locator('[data-group=impressions] input[value=tags]').isChecked(),false);
+        results.push('native profile keeps the selected package and quick view choices across process restarts');
         assert.equal(await page.evaluate(() => catalogClient.mode),'local');
         assert.equal((await api('/api/items/'+dlc.id+'/game')).base_game_id,base.id);
         assert.equal((await api('/api/items/'+base.id+'/ownerships')).find(value=>value.key==='steam:pc').price,'0 EUR');

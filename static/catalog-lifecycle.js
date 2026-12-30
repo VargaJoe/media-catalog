@@ -150,6 +150,7 @@
             session = value;
             const display = value.preferences;
             if (display) {
+                if (!layoutManager.getAvailableLayouts()[display.layout]) display.layout = 'dense-v1';
                 localStorage.setItem('libraryLayout', display.layout);
                 localStorage.setItem('catalogAppearance', display.appearance);
                 $('appearance-selector').value = display.appearance;

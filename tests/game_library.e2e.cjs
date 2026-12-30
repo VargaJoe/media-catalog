@@ -190,9 +190,21 @@ async function serveAssets(directory) {
                 await select.selectOption(value);
             };
             const count = async value => assert.equal(await page.locator('.book-card').count(), value);
+            const editSelected = async id => {
+                await page.waitForFunction(id => app.selectedBook?.id === id, id);
+                assert.equal(await page.locator('.library-detail-panel form, #game-library-panel').count(), 0);
+                await page.locator('.sheet-open').click();
+                await page.locator('.item-sheet').waitFor();
+                const picker = page.locator('.item-sheet .section-picker select');
+                if (await picker.isVisible()) await picker.selectOption('game-details');
+                else await page.locator('[data-sheet-tab="game-details"]').click();
+                await page.locator('.sheet-game-edit').click();
+                await panel.waitFor();
+            };
             const open = async item => {
                 await closeFilters(); await card(item.id).click();
-                await panel.waitFor(); await page.waitForFunction(id => app.gameLibrary?.context?.item.id === id &&
+                await editSelected(item.id);
+                await page.waitForFunction(id => app.gameLibrary?.context?.item.id === id &&
                     app.gameLibrary.context.details && !app.gameLibrary.context.busy, item.id);
             };
             const saved = async () => {
@@ -201,6 +213,10 @@ async function serveAssets(directory) {
                 assert.match(await panel.locator('.game-feedback').innerText(), /Mentve/);
             };
             const back = async () => {
+                if (await panel.isVisible()) {
+                    await page.locator('[data-game-close]').click();
+                    if (await panel.isVisible()) return;
+                }
                 const mobile = page.locator('.library-detail-panel .mobile-panel-back');
                 await (await mobile.isVisible() ? mobile : page.locator('.library-detail-panel .btn-close-panel')).click();
             };
@@ -224,9 +240,9 @@ async function serveAssets(directory) {
             checks.push('single summary request', 'card store/platform and DLC labels', 'same ownership store/platform pairing', 'base/DLC/link filters', 'empty state and clear');
 
             await open(base);
-            // Re-rendering the current library is the same public action used
-            // by its navigation link; it must reopen the selected game panel.
+            // Library navigation returns to a read-only preview.
             await page.evaluate(() => app.render('library'));
+            await editSelected(base.id);
             await page.waitForFunction(id => app.selectedBook?.id === id && app.gameLibrary?.context?.item.id === id &&
                 app.gameLibrary.context.details && document.getElementById('game-library-panel')?.getAttribute('aria-busy') === 'false', base.id);
             assert.equal(await panel.locator('.game-ownership').count(), 2);
@@ -319,13 +335,13 @@ async function serveAssets(directory) {
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
             assert.equal(await panel.evaluate(element => element.scrollWidth <= element.clientWidth), true);
             await panel.locator(`.game-linked [data-game-action="view"][data-item-id="${linked.id}"]`).click();
+            await editSelected(linked.id);
             await page.waitForFunction(id => app.selectedBook?.id === id && app.gameLibrary?.context?.details, linked.id);
             assert.match(await panel.locator('.game-base-selection').innerText(), /Synthetic orbital game.*Standard/);
             await action('clear-base').click();
             let draftDialog = false;
             page.once('dialog', dialog => { draftDialog = true; return dialog.dismiss(); });
-            if (profile.viewport.width > 960) await card(linked.id).click();
-            else await page.evaluate(id => app.viewBook(id), linked.id);
+            await page.evaluate(id => app.viewBook(id), linked.id);
             assert.equal(draftDialog, true, 'Selecting the same dirty game must confirm before replacing its draft');
             assert.equal(await panel.locator('[name="is_dlc"]').isChecked(), true);
             assert.match(await panel.locator('.game-base-selection').innerText(), /Nincs összekapcsolva/);
@@ -338,6 +354,7 @@ async function serveAssets(directory) {
             await saveDetails();
             assert.deepEqual(await request('GET', `/api/items/${linked.id}/game`), { is_dlc: true, base_game_id: base.id });
             await panel.locator(`.game-base-selection [data-game-action="view"][data-item-id="${base.id}"]`).click();
+            await editSelected(base.id);
             await page.waitForFunction(id => app.selectedBook?.id === id && app.gameLibrary?.context?.details, base.id);
             assert.match(await panel.locator('.game-linked').innerText(), /Synthetic linked expansion/);
             await back(); await open(unresolved);
@@ -362,9 +379,12 @@ async function serveAssets(directory) {
             const delayedRoute = `${api}/api/items/${base.id}/game`;
             await page.route(delayedRoute, delayDetails);
             await card(base.id).click();
+            await page.waitForFunction(id => app.selectedBook?.id === id, base.id);
+            await page.evaluate(id => app.editGameLibrary(id), base.id);
             await Promise.race([requested, pause(15000).then(() => { throw new Error('Delayed real detail route was not requested'); })]);
             // An owner can select a different item while old details are loading.
             await page.evaluate(id => app.viewBook(id), legacy.id);
+            await editSelected(legacy.id);
             await page.waitForFunction(id => app.selectedBook?.id === id && app.gameLibrary?.context?.item.id === id &&
                 app.gameLibrary.context.details, legacy.id);
             const lateResponse = page.waitForResponse(delayedRoute);

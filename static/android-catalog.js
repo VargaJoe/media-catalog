@@ -108,6 +108,7 @@
             set_catalog_resume: async enabled => plugin.setResume({ enabled }),
             save_catalog_page: async page => plugin.savePage({ page }),
             save_catalog_preferences: async value => plugin.savePreferences({ value }),
+            export_skin_package: async (name,base64) => (await plugin.exportSkinPackage({name,base64})).saved,
             exit_app: async () => plugin.exitApp(),
             probe: async () => plugin.probe()
         };

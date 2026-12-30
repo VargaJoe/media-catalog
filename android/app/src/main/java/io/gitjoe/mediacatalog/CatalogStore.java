@@ -113,14 +113,21 @@ final class CatalogStore {
         return state();
     }
 
+    static boolean isCommunityLayout(Object value) {
+        return value instanceof String && ((String) value).matches("vmcs-[a-z][a-z0-9-]{2,47}");
+    }
+
+    private static boolean isLayout(Object value) {
+        return LAYOUTS.contains(value) || isCommunityLayout(value);
+    }
+
     synchronized JSONObject preferences(JSONObject preferences) throws IOException {
         if (preferences == null) throw new IOException("Choose valid display preferences.");
         JSONObject selected = copy(data.optJSONObject("preferences"));
         for (String key : new String[]{"layout", "appearance"}) {
             if (preferences.has(key)) {
                 Object value = preferences.opt(key);
-                Set<String> allowed = "layout".equals(key) ? LAYOUTS : APPEARANCES;
-                if (!(value instanceof String) || !allowed.contains(value)) throw new IOException("Choose valid display preferences.");
+                if (!("layout".equals(key) ? isLayout(value) : APPEARANCES.contains(value))) throw new IOException("Choose valid display preferences.");
                 put(selected, key, value);
             }
         }
@@ -209,7 +216,7 @@ final class CatalogStore {
         }
         put(result, "history", history);
         JSONObject prefs = input.optJSONObject("preferences");
-        if (prefs == null || !LAYOUTS.contains(prefs.optString("layout")) || !APPEARANCES.contains(prefs.optString("appearance"))) throw new IOException("Invalid saved display preferences.");
+        if (prefs == null || !isLayout(prefs.opt("layout")) || !APPEARANCES.contains(prefs.optString("appearance"))) throw new IOException("Invalid saved display preferences.");
         JSONObject clean = new JSONObject();
         put(clean, "layout", prefs.optString("layout"));
         put(clean, "appearance", prefs.optString("appearance"));

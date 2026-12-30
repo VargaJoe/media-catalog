@@ -46,12 +46,13 @@
         board_game:['Társas- és kártyajáték','min_players max_players min_play_time max_play_time minimum_age complexity mechanics categories is_expansion base_game']
     };
     const groups = [
-        ['Kiadás','publisher publication_year isbn series issue_no edition genre format language country pages printed_by extras'],
+        ['Kiadás','publisher publication_year isbn series edition genre format language country pages'],
+        ['Kiadás részletei','issue_no printed_by extras'],
         ['Eredeti megjelenés','original_title original_subtitle original_publisher original_publish_date original_publish_year original_country original_language'],
         ['Fizikai adatok','width height width_mm height_mm thickness_mm weight_g'],
         ['Saját példány és beszerzés','collection_status location quantity owner condition acquisition_date acquisition_source acquisition_price current_value signed_by rare'],
         ['Használat és értékelés','rating read_it reading_dates tags subjects'],
-        ['Tartalom és jegyzetek','plot description characters notes'],
+        ['Tartalom és jegyzetek','plot description notes'],
         ['Katalógus','date_added last_modified id legacy_index clz_source_id clz_book_id']
     ];
     const internal = new Set(['physical_volume','photo_save_receipt']);
@@ -73,20 +74,6 @@
     function anchor(value) {
         const url = external(value);
         return url ? `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(value)}</a>` : '';
-    }
-    function links(value) {
-        const array = parse(value);
-        if (Array.isArray(array)) return array.map(row => typeof row === 'string' ? row : JSON.stringify(row));
-        return String(value || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-    }
-    function linkList(rows, editable = false) {
-        if (!rows.length) return '';
-        return '<ul class="sheet-links">' + rows.map((row,i) => {
-            const valid = anchor(row);
-            const text = valid || `<span>${escape(row)} <small>Nem nyitható meg</small></span>`;
-            const remove = editable ? `<button class="sheet-tool" type="button" aria-label="${i+1}. hivatkozás eltávolítása" onclick="app.removeItemLink(${i})">×</button>` : '';
-            return `<li>${text}${remove}</li>`;
-        }).join('') + '</ul>';
     }
     function format(key, value, depth = 0) {
         if (!depth && typeof value === 'string' && /^\s*[\[{]/.test(value)) value = parse(value);
@@ -117,23 +104,30 @@
     function fields(content) {
         return content ? `<dl class="sheet-fields">${content}</dl>` : '';
     }
-    function sections(item) {
+    function fieldCaption(key, mediaType) {
+        return key === 'isbn' && !['book','comic'].includes(mediaType) ? 'Vonalkód' : label(key);
+    }
+    function sections(item, byTab = false) {
         const meta = item.type_metadata || {};
         const remaining = new Set(Object.keys(meta).filter(key => !internal.has(key)));
         const used = new Set();
-        const blocks = types[item.media_type] ? [types[item.media_type], ...groups] : groups;
+        const blocks = [...groups];
+        if (Object.hasOwn(types,item.media_type)) blocks.push(types[item.media_type]);
         const output = blocks.map(([name, keys]) => section(name, fields(keys.split(' ').map(key => {
             if (used.has(key)) return '';
             used.add(key);
             remaining.delete(key);
-            const caption = key === 'isbn' && !['book','comic'].includes(item.media_type) ? 'Vonalkód' : label(key);
+            const caption = fieldCaption(key,item.media_type);
             let result = field(key,item[key],caption);
             if (present(meta[key]) && String(item[key] ?? '') !== String(meta[key])) {
                 result += field(key,meta[key],caption + (result ? ' (típusadat)' : ''));
             }
             return result;
-        }).join('')))).join('');
-        return output + section('További adatok', fields([...remaining].map(key => field(key,meta[key])).join('')));
+        }).join(''))));
+        const extra = section('További adatok', fields([...remaining].map(key => field(key,meta[key])).join('')));
+        if (!byTab) return output.join('') + extra;
+        const [main, edition, original, size, acquisition, usage, notes, catalog, specific = ''] = output;
+        return {main, details:specific + edition + original + size + extra, personal:acquisition + usage, notes, catalog};
     }
     function gameData(game, owners, books) {
         const base = books.find(book => book.id === game?.base_game_id);
@@ -143,52 +137,101 @@
                 .map(key => field(key,row[key])).join('') || '<span>Nincs megadott adat</span>')).join('');
         return section('Játékkönyvtár',fields(info) + rows);
     }
-    function preview(item,skin) {
-        const keys = {
-            'dense-v1':'publisher publication_year genre rating',
-            'comfortable-v1':'publisher publication_year series issue_no format language rating',
-            'timeline-v1':'date_added acquisition_date acquisition_source publication_year location rating',
-            'detailed-v1':'publisher publication_year series issue_no isbn genre language country format pages location quantity acquisition_date rating tags'
-        };
-        return fields((keys[skin] || keys['comfortable-v1']).split(' ').map(key => field(key,item[key])).join(''));
-    }
     function sheet(app, item) {
         const id = Number(item.id);
         const meta = item.type_metadata || {};
-        const details = links(item.links);
+        const tabs = app.getTabsForMediaType(item.media_type);
+        const blocks = sections(item, true);
+        const empty = '<p class="sheet-empty">Itt még nincs megadott adat.</p>';
+        const cover = () => `<div class="book-cover-section">${app.renderBookCover(item)}</div>`;
+        const panels = {
+            main: `<div class="sheet-hero">${cover()}<div>
+                <span class="sheet-kind">${escape(app.getMediaTypeLabel(item.media_type))}</span>
+                <h2>${escape(item.title)}</h2>
+                ${item.subtitle ? `<p>${escape(item.subtitle)}</p>` : ''}
+                ${item.authors ? `<p class="sheet-author">${escape(item.authors)}</p>` : ''}
+              </div></div>` + blocks.main + blocks.catalog,
+            personal: blocks.personal + `<button class="sheet-tool sheet-history" type="button" onclick="app.personalItem(${id})">Előzmények, haladás és listák →</button>`,
+            credits: '<div data-sheet-credits role="status">Közreműködők betöltése…</div>' +
+                section('További szereplők és közreműködők',root.ItemRows.list('characters',item.characters)),
+            'plot-notes': blocks.notes,
+            covers: `<div class="sheet-covers">${cover()}</div>`,
+            links: root.ItemRows.list('links',item.links)
+        };
+        const secondary = tabs.find(tab => !Object.hasOwn(panels,tab.id))?.id || 'main';
+        panels[secondary] = (panels[secondary] || '') + blocks.details + app.renderPhysicalVolumeDetails(meta.physical_volume);
+        if (item.media_type === 'game') {
+            panels[secondary] += '<div data-sheet-game></div>';
+            if (app.gameLibrary) panels[secondary] += `<button class="sheet-tool sheet-game-edit" type="button" onclick="app.editGameLibrary(${id})">Birtoklás és DLC szerkesztése</button>`;
+        }
         return `<article class="item-sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
           <header class="sheet-bar">
             <button type="button" class="sheet-tool" data-sheet-close aria-label="Adatlap bezárása" onclick="app.hideForm()">←</button>
-            <strong>Adatlap</strong>
+            <strong id="sheet-title">${escape(item.title)}</strong>
             <button type="button" class="sheet-tool sheet-edit" onclick="app.startEditItem(${id})">Szerkesztés</button>
             <button type="button" class="sheet-tool" aria-label="További műveletek" aria-expanded="false" aria-controls="sheet-actions" onclick="app.toggleItemActions(this)">⋯</button>
             <div id="sheet-actions" hidden><button type="button" onclick="app.deleteBook(${id})">Tétel törlése…</button></div>
           </header>
-          <div class="sheet-scroll" tabindex="0">
-            <div class="sheet-hero">
-              <div class="book-cover-section">${app.renderBookCover(item)}</div>
-              <div>
-                <span class="sheet-kind">${escape(app.getMediaTypeLabel(item.media_type))}</span>
-                <h2 id="sheet-title">${escape(item.title)}</h2>
-                ${item.subtitle ? `<p>${escape(item.subtitle)}</p>` : ''}
-                ${item.authors ? `<p class="sheet-author">${escape(item.authors)}</p>` : ''}
-                <p>${[item.publisher,item.publication_year].filter(present).map(escape).join(' · ')}</p>
-              </div>
-            </div>
-            <div data-sheet-warning role="status"></div>
-            <div data-sheet-credits></div>
-            <div data-sheet-game></div>
-            ${sections(item)}
-            ${app.renderPhysicalVolumeDetails(meta.physical_volume)}
-            ${section('Linkek',linkList(details))}
-            <button class="sheet-tool sheet-history" type="button" onclick="app.personalItem(${id})">Előzmények, haladás és listák →</button>
+          <div class="sheet-tabs" role="tablist" aria-label="Részletek">
+            ${tabs.map(({id:key,label},i)=>`<button type="button" role="tab" id="sheet-tab-${key}" aria-controls="sheet-panel-${key}" data-sheet-tab="${key}" aria-selected="${i===0}" tabindex="${i===0?0:-1}">${escape(label)}</button>`).join('')}
+          </div>
+          <div data-sheet-warning role="status"></div>
+          <div class="sheet-scroll">
+            ${tabs.map(({id:key},i)=>`<section role="tabpanel" tabindex="0" id="sheet-panel-${key}" aria-labelledby="sheet-tab-${key}" ${i?'hidden':''}>${panels[key] || empty}</section>`).join('')}
           </div>
         </article>`;
     }
-    function previewMetadata(entries) {
-        return section('Típusadatok',fields(entries.map(([key,value]) => field(key,value)).join('')));
+    // Both navigation modes control the same panels. Keep the picker outside
+    // the form so changing sections never adds a value to the saved metadata.
+    function bindSectionPicker(row, tabs, active, select) {
+        let label = row.previousElementSibling;
+        if (!label?.classList.contains('section-picker')) {
+            label = document.createElement('label');
+            label.className = 'section-picker';
+            label.textContent = 'Adatlap';
+            label.append(document.createElement('select'));
+            row.before(label);
+        }
+        const picker = label.querySelector('select');
+        picker.replaceChildren(...tabs.map(tab => new Option(tab.label,tab.id)));
+        picker.value = active;
+        picker.onchange = () => select(picker.value);
+        return picker;
     }
-    const api = {previewMetadata,sections, preview, sheet, gameData, section, external, links, linkList, anchor};
+
+    function bindTabs(sheet) {
+        const tabs = [...sheet.querySelectorAll('[data-sheet-tab]')];
+        const picker = bindSectionPicker(sheet.querySelector('.sheet-tabs'),
+            tabs.map(tab => ({id:tab.dataset.sheetTab,label:tab.textContent})),
+            tabs[0].dataset.sheetTab, id => select(tabs.find(tab => tab.dataset.sheetTab === id),false));
+        function select(tab, focus = true) {
+            for (const other of tabs) {
+                const active = other === tab;
+                other.tabIndex = active ? 0 : -1;
+                other.setAttribute('aria-selected', String(active));
+                sheet.querySelector('#'+other.getAttribute('aria-controls')).hidden = !active;
+            }
+            sheet.querySelector('.sheet-scroll').scrollTop = 0;
+            picker.value = tab.dataset.sheetTab;
+            if (focus) tab.focus({preventScroll:true});
+        }
+        tabs.forEach((tab,i)=>{
+            tab.onclick = () => select(tab);
+            tab.onkeydown = event => {
+                const targets = {ArrowLeft:(i+tabs.length-1)%tabs.length,ArrowRight:(i+1)%tabs.length,Home:0,End:tabs.length-1};
+                if (!Object.hasOwn(targets,event.key)) return;
+                event.preventDefault();
+                select(tabs[targets[event.key]]);
+            };
+        });
+    }
+    function previewFields(entries, heading, mediaType) {
+        const content = entries.filter(([,value]) => present(value)).map(([key,value]) =>
+            `<div class="preview-row"><strong>${escape(fieldCaption(key,mediaType))}:</strong> ${format(key,value)}</div>`
+        ).join('');
+        return content ? `<h3>${escape(heading)}</h3>${content}` : '';
+    }
+    const api = {previewFields, fieldCaption, sections, sheet, bindTabs, bindSectionPicker, gameData, section, external, anchor};
     if (typeof module !== 'undefined') module.exports = api;
     else root.ItemDetails = api;
 })(globalThis);

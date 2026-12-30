@@ -24,9 +24,7 @@ test('list values, distinct original titles and dates remain legible', () => {
     assert.doesNotMatch(html,/\[\{|&quot;disc|\[object Object\]/);
 });
 test('URLs are clickable only for HTTP(S), other rows remain visible as text', () => {
-    const rows = details.links('["https://example.test/a,b","<script>","javascript:bad","old data"]');
-    assert.deepEqual(details.links(rows.join('\n')),rows);
-    const html = details.linkList(rows,true);
+    const html = require('../static/item-rows.js').list('links', '["https://example.test/a,b","<script>","javascript:bad","old data"]');
     assert.equal((html.match(/<a /g)||[]).length,1);
     assert.ok(html.includes('old data'));
     assert.doesNotMatch(html,/<script>|href="javascript/);

@@ -1,119 +1,91 @@
-// Layout Manager - Dynamic layout switching system for media-catalog
-// Allows swapping between different library view layouts
-
+// The skin ID identifies the package. data-layout identifies the trusted shelf template.
 class LayoutManager {
-  constructor() {
-    this.currentLayout = 'dense-v1';
-    this.layoutsDir = '/layouts/';
-    this.availableLayouts = {
-      'dense-v1': {
-        name: 'Borítópolc',
-        file: 'dense-v1.css',
-        description: 'Reszponziv boritopolc portre boritokkal'
-      },
-      'comfortable-v1': {
-        name: 'Lista',
-        file: 'comfortable-v1.css',
-        description: 'Olvashato sorok cim, szerzo es ev adatokkal'
-      },
-      'detailed-v1': {
-        name: 'Részletes',
-        file: 'detailed-v1.css',
-        description: 'Nagyobb borito es ismert kiadasadatok'
-      },
-      'timeline-v1': {
-        name: 'Gyűjtemény',
-        file: 'timeline-v1.css',
-        description: 'Szines gyujtemeny, feher kartyak es sajatpeldany-jeloles'
-      }
-    };
-  }
-
-  /**
-   * Initialize layout manager - load default or saved layout
-   */
-  init() {
-    const saved = localStorage.getItem('libraryLayout');
-    if (saved && this.availableLayouts[saved]) {
-      this.loadLayout(saved);
-    } else {
-      this.loadLayout('dense-v1');
-    }
-  }
-
-  /**
-   * Get current layout name
-   */
-  getCurrentLayout() {
-    return this.currentLayout;
-  }
-
-  /**
-   * Load a specific layout CSS
-   */
-  loadLayout(layoutName) {
-    if (!this.availableLayouts[layoutName]) {
-      console.warn(`Layout '${layoutName}' not found`);
-      return;
+    constructor() {
+        this.library = new SkinLibrary();
+        this.availableLayouts = this.library.layouts;
+        this.quickViewGroups = SkinFormat.groups;
+        this.currentLayout = 'dense-v1';
+        this.ready = false;
     }
 
-    const layout = this.availableLayouts[layoutName];
-    const cssPath = `${this.layoutsDir}${layout.file}`;
+    getCurrentLayout() { return this.currentLayout; }
+    getAvailableLayouts() { return this.availableLayouts; }
+    get active() { return this.availableLayouts[this.currentLayout]; }
 
-    // Replace in place: the common responsive shell must follow the skin CSS.
-    const oldLink = document.getElementById('layout-stylesheet');
+    init() {
+        let saved;
+        try { saved = localStorage.getItem('libraryLayout'); } catch { /* Read-only browser. */ }
+        // A stored package may still be loading when the launcher initializes.
+        this.loadLayout(this.availableLayouts[saved] ? saved : 'dense-v1', this.ready);
+    }
 
-    // Load new layout stylesheet
-    const link = document.createElement('link');
-    link.id = 'layout-stylesheet';
-    link.rel = 'stylesheet';
-    // Layout styles are small and change frequently during local development.
-    // A cache-busting query prevents a rebuilt container from keeping an older
-    // skin stylesheet alive in an already-open browser tab.
-    link.href = `${cssPath}?v=${Date.now()}`;
-    if (oldLink) oldLink.replaceWith(link);
-    else document.head.appendChild(link);
+    async restore(bridge) {
+        const warning = await this.library.restore(bridge);
+        this.ready = true;
+        this.init();
+        this.updateLayoutDropdown();
+        window.SkinSettings?.init(this,warning);
+    }
 
-    this.currentLayout = layoutName;
-    localStorage.setItem('libraryLayout', layoutName);
+    loadLayout(id, persist = true) {
+        const layout = this.availableLayouts[id];
+        if (!layout) return;
+        const oldLink = document.getElementById('layout-stylesheet');
+        const link = document.createElement('link');
+        link.id = 'layout-stylesheet';
+        link.rel = 'stylesheet';
+        link.href = '/layouts/' + layout.file + '?v=vmcs1';
+        if (oldLink) oldLink.replaceWith(link);
+        else document.head.appendChild(link);
+        this.currentLayout = id;
+        if (persist) {
+            try { localStorage.setItem('libraryLayout', id); } catch { /* Still usable for this visit. */ }
+        }
+        const body = document.body;
+        body.dataset.layout = layout.base;
+        body.dataset.skin = id;
+        body.dataset.sheet = layout.details.template;
+        body.classList.toggle('skin-has-extra',layout.library.card.includes('extra'));
+        const style = document.getElementById('skin-tokens') || document.createElement('style');
+        style.id = 'skin-tokens';
+        const variables = palette => Object.entries(palette).map(([k,v]) => '--catalog-'+k+':'+v+';').join('');
+        const selector = 'body[data-layout][data-skin]';
+        const {light,dark} = layout.palette;
+        const {radius,gap,minCardWidth} = layout.library;
+        // Only parsed colors, bounded numbers and locally encoded PNGs enter these rules.
+        style.textContent = `
+            ${selector} { ${variables(light)} }
+            ${selector}[data-theme="dark"] { ${variables(dark)} }
+            @media (prefers-color-scheme:dark) {
+                ${selector}:not([data-theme="light"]) { ${variables(dark)} }
+            }
+            ${selector} #books-list .book-card {
+                ${radius == null ? '' : 'border-radius:'+radius+'px;'}
+            }
+            ${selector} #books-list .books-grid {
+                ${gap == null ? '' : 'gap:'+gap+'px;'}
+                ${minCardWidth == null ? '' : 'grid-template-columns:repeat(auto-fill,minmax(min(100%,'+minCardWidth+'px),1fr));'}
+                ${layout.background ? 'background-image:url("'+layout.background+'");background-size:cover;' : ''}
+            }`;
+        if (!style.isConnected) document.head.appendChild(style);
+        const select = document.getElementById('layout-selector');
+        if (select) select.value = id;
+        window.dispatchEvent(new CustomEvent('catalog-layout-change',{detail:{layout:id}}));
+    }
 
-    // Update body data attribute for layout-specific styling
-    document.body.setAttribute('data-layout', layoutName);
-    window.dispatchEvent(new CustomEvent('catalog-layout-change', {detail: {layout: layoutName}}));
-
-    console.log(`Layout switched to: ${layoutName}`);
-  }
-
-  /**
-   * Get list of available layouts with metadata
-   */
-  getAvailableLayouts() {
-    return this.availableLayouts;
-  }
-
-  /**
-   * Update layout dropdown in UI
-   */
-  updateLayoutDropdown() {
-    const dropdown = document.getElementById('layout-selector');
-    if (!dropdown) return;
-
-    dropdown.innerHTML = '';
-    Object.entries(this.availableLayouts).forEach(([key, layout]) => {
-      const option = document.createElement('option');
-      option.value = key;
-      option.textContent = layout.name;
-      if (key === this.currentLayout) {
-        option.selected = true;
-      }
-      dropdown.appendChild(option);
-    });
-
-    dropdown.onchange = (e) => {
-      this.loadLayout(e.target.value);
-    };
-  }
+    updateLayoutDropdown() {
+        const dropdown = document.getElementById('layout-selector');
+        if (!dropdown) return;
+        dropdown.replaceChildren();
+        for (const [id,layout] of Object.entries(this.availableLayouts)) {
+            const label = layout.builtin ? layout.name : layout.name+' · '+layout.author;
+            dropdown.add(new Option(label,id,false,id === this.currentLayout));
+        }
+        dropdown.onchange = () => this.loadLayout(dropdown.value);
+    }
 }
 
-// Initialize layout manager globally
-const layoutManager = new LayoutManager();
+// A cached older HTML shell may not include the new modules. The web startup
+// check in app.js reloads that shell once before any catalog is opened.
+const layoutManager = window.SkinLibrary && window.SkinFormat && window.SkinPresets
+    ? new LayoutManager() : undefined;

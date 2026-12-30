@@ -19,6 +19,19 @@
 // CatalogClient resolves API paths against the selected server.
 const API_BASE = '/api';
 
+// Older cached HTML may load the new app alongside incompatible scripts.
+// Retry once at startup, before login or any editable draft can be opened.
+if (window.MEDIA_CATALOG_CLIENT?.platform === 'web' && window.document?.currentScript &&
+    (!window.SkinLibrary || !window.SkinFormat || !window.SkinArchive || !window.SkinPresets ||
+     !window.ItemRows?.list || !window.ItemDetails?.bindSectionPicker || !window.QuickView ||
+     typeof layoutManager === 'undefined' || !layoutManager.library)) {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('refreshClient')) {
+        url.searchParams.set('refreshClient', '1');
+        window.location.replace(url.href);
+    }
+}
+
 class App {
     constructor() {
         this.currentPage = 'home';
@@ -82,7 +95,18 @@ class App {
         // Listen for hash changes (back button, direct URL navigation, F5 refresh)
         window.addEventListener('hashchange', () => this.handleRouteChange());
         window.addEventListener('catalog-layout-change', () => {
-            if (this.currentPage === 'library') this.displayBooks();
+            if (this.currentPage !== 'library') return;
+            this.displayBooks();
+            if (this.selectedBook) {
+                this.updateDetailPanel(this.selectedBook);
+                this.loadBookAuthors(this.selectedBook.id);
+            }
+        });
+        window.addEventListener('quick-view-change', () => {
+            if (this.currentPage === 'library' && this.selectedBook) {
+                this.updateDetailPanel(this.selectedBook);
+                this.loadBookAuthors(this.selectedBook.id);
+            }
         });
         window.addEventListener('resize', () => {
             if (this.currentPage === 'library') this.syncLibraryPanels();
@@ -116,13 +140,12 @@ class App {
         // Reconnecting must keep an uncertain photo save available for receipt
         // reconciliation rather than replacing its modal with a fresh library.
         if (page === this.currentPage && this.photoIntake?.active) return;
-        if (this.gameLibrary?.confirmLeave && !this.gameLibrary.confirmLeave()) return;
         if (document.getElementById('book-form-container')?.classList.contains('active')) {
             if (document.querySelector('#book-form-container form[data-saving]') || this.coverManager?.busy) {
                 window.history.replaceState(null, '', `#${this.currentPage}`);
                 return;
             }
-            if (document.querySelector('#book-form-container form') && !window.confirm('Elveted az űrlap módosításait?')) {
+            if (!this.gameLibrary?.context && document.querySelector('#book-form-container form') && !window.confirm('Elveted az űrlap módosításait?')) {
                 window.history.replaceState(null, '', `#${this.currentPage}`);
                 return;
             }
@@ -278,7 +301,7 @@ class App {
                         <aside class="library-detail-panel ${this.selectedBook ? 'open' : ''}" aria-label="Gyorsnézet">
                             <div class="mobile-panel-header">
                                 <button type="button" class="mobile-panel-back" onclick="app.backToLibrary()">← Katalógus</button>
-                                <h2>Gyorsnézet</h2>
+                                <h2>Elem adatai</h2>
                             </div>
                             ${detailPanel}
                         </aside>
@@ -296,37 +319,66 @@ class App {
     }
 
     renderDetailPanel(book) {
-        const skin = layoutManager.getCurrentLayout();
+        const renderBlock = block => {
+            if (block === 'type') {
+                return this.renderTypeMetadataDetails(book.media_type, book.type_metadata || {}) +
+                    (this.gameLibrary?.card(book) || '') + this.renderPhotoReceiptControl(book);
+            }
+            if (block === 'links') return this.renderLinksDetails(book.links);
+            if (block === 'characters') {
+                const rows = window.ItemRows.list('characters',book.characters);
+                return rows ? '<h3>Szereplők és közreműködők</h3>' + rows : '';
+            }
+            const [heading, keys] = block;
+            const entries = keys.split(' ').map(key => [key,book[key]]);
+            return window.ItemDetails.previewFields(entries, heading, book.media_type);
+        };
+        const layouts = layoutManager.getAvailableLayouts();
+        const blocks = window.QuickView?.blocks() ?? layouts[layoutManager.getCurrentLayout()]?.quickView ?? layouts['dense-v1']?.quickView;
+        if (!Array.isArray(blocks) || !window.ItemRows?.list || !window.ItemDetails?.previewFields) {
+            return '<p role="alert">A gyorsnézet nem töltődött be. Frissítsd az oldalt.</p>';
+        }
+
         return `
             <div class="detail-panel-scroll">
                 <div class="book-detail-panel">
                     <div class="book-infobox">
                         <div class="book-cover-section">${this.renderBookCover(book)}</div>
                         <div class="book-info-section">
+                            <div id="book-authors-section-panel" class="book-authors-section book-authors-readonly"></div>
                             <button type="button" class="btn-close-panel" onclick="app.backToLibrary()" aria-label="Gyorsnézet bezárása">×</button>
                             <span class="media-type-badge">${this.getMediaTypeLabel(book.media_type)}</span>
                             <h2 class="detail-panel-title">${this.escapeHtml(book.title)}</h2>
                             ${book.subtitle ? `<p class="subtitle">${this.escapeHtml(book.subtitle)}</p>` : ''}
-                            ${book.authors ? `<p class="sheet-author">${this.escapeHtml(book.authors)}</p>` : ''}
-                            <span class="sheet-status">${book.collection_status === false ? 'Nincs meg' : 'Saját példány'}</span>
+                            <div class="book-id ${book.collection_status !== false ? 'in-collection' : 'not-in-collection'}">
+                                Tétel #${Number(book.id)}${book.legacy_index != null ? ` · Eredeti sorszám: ${this.escapeHtml(book.legacy_index)}` : ''}
+                            </div>
                         </div>
                     </div>
                     <div class="book-detail-fields">
-                        ${window.ItemDetails.preview(book,skin)}
-                        <div id="book-authors-section-panel" class="book-authors-section book-authors-readonly"></div>
-                        ${this.renderTypeMetadataDetails(book.media_type, book.type_metadata || {})}
-                        ${this.gameLibrary?.panel(book) || ''}
-                        ${this.renderPhotoReceiptControl(book)}
-                        <button type="button" class="sheet-tool sheet-history" onclick="app.personalItem(${Number(book.id)})">Előzmények, haladás és listák →</button>
-                        ${book.plot || book.notes ? `<h3>Tartalom és jegyzetek</h3>${[book.plot, book.notes].filter(Boolean).map(text => `<p class="quick-note">${this.escapeHtml(text)}</p>`).join('')}` : ''}
-                        ${this.renderLinksDetails(book.links)}
+                        ${blocks.map(renderBlock).join('')}
                     </div>
                 </div>
             </div>
             <div class="detail-panel-actions">
-                <button type="button" class="sheet-tool sheet-open" aria-haspopup="dialog" onclick="app.openItemSheet(${Number(book.id)})">Teljes adatlap <span aria-hidden="true">→</span></button>
+                <button type="button" class="sheet-tool sheet-open" aria-haspopup="dialog" onclick="app.openItemSheet(${Number(book.id)})">Részletek <span aria-hidden="true">→</span></button>
             </div>
         `;
+    }
+
+    editGameLibrary(id) {
+        const item = this.selectedBook;
+        if (item?.id !== id || item.media_type !== 'game' || !this.gameLibrary) return;
+        this.sheetRequest = null;
+        const container = this.openModalContainer();
+        container.innerHTML = `<article class="item-sheet" role="dialog" aria-modal="true" aria-labelledby="game-edit-title">
+            <header class="sheet-bar"><button type="button" class="sheet-tool" data-game-close
+                onclick="app.hideForm()" aria-label="Játékszerkesztő bezárása">←</button>
+                <strong id="game-edit-title">${this.escapeHtml(item.title)}</strong></header>
+            <div class="sheet-scroll">${this.gameLibrary.panel(item)}</div>
+        </article>`;
+        container.querySelector('[data-game-close]').focus();
+        this.gameLibrary.open(item);
     }
 
     toggleItemActions(button) {
@@ -363,6 +415,7 @@ class App {
         const row = this.books.find(book => book.id === id) || this.selectedBook;
         const item = this.selectedBook = Object.assign(row, record.value, {type_metadata:metadata.value});
         container.innerHTML = window.ItemDetails.sheet(this,item);
+        window.ItemDetails.bindTabs(container.querySelector('.item-sheet'));
         container.querySelector('[data-sheet-close]').focus();
         const warn = message => {
             container.querySelector('[data-sheet-warning]').innerHTML = message + retry;
@@ -370,8 +423,12 @@ class App {
         if (credits.value) {
             if (!this.people.length && credits.value.length) await this.loadPeopleOnly();
             if (!current()) return;
-            container.querySelector('[data-sheet-credits]').innerHTML = this.creditList(credits.value);
-        } else warn('A közreműködők nem tölthetők be.');
+            const section = container.querySelector('[data-sheet-credits]');
+            if (section) section.innerHTML = this.creditList(credits.value) || (item.characters ? '' : 'Nincs megadott közreműködő.');
+        } else {
+            container.querySelector('[data-sheet-credits]')?.replaceChildren();
+            warn('A közreműködők nem tölthetők be.');
+        }
         if (item.media_type === 'game' && catalogClient.info?.game_library === 1) {
             const [game,owners] = await Promise.allSettled([read('/game'),read('/ownerships')]);
             if (!current()) return;
@@ -388,13 +445,12 @@ class App {
 
     renderTypeMetadataDetails(mediaType, metadata) {
         const physicalVolume = this.renderPhysicalVolumeDetails(metadata?.physical_volume);
-        if (layoutManager.getCurrentLayout() !== 'detailed-v1') return physicalVolume;
         const entries = Object.entries(metadata || {}).filter(([key, value]) =>
             key !== 'photo_save_receipt' && key !== 'physical_volume' &&
-            value !== null && value !== undefined && value !== ''
+            value != null && String(value).trim()
         );
         if (entries.length === 0) return physicalVolume;
-        return physicalVolume + window.ItemDetails.previewMetadata(entries);
+        return window.ItemDetails.previewFields(entries, this.getMediaTypeLabel(mediaType) + ' – részletek', mediaType) + physicalVolume;
     }
 
     renderPhysicalVolumeDetails(value) {
@@ -438,8 +494,8 @@ class App {
     }
 
     renderLinksDetails(value) {
-        const rows = window.ItemDetails.links(value).filter(row => window.ItemDetails.external(row));
-        return window.ItemDetails.section('Linkek',window.ItemDetails.linkList(rows));
+        const links = window.ItemRows.list('links', value, true);
+        return links ? '<h3>Linkek</h3>' + links : '';
     }
 
     renderEditBookFormPanel(book) {
@@ -770,11 +826,21 @@ class App {
             return;
         }
 
+        const cardOrder = typeof layoutManager !== 'undefined' && layoutManager.active?.library.card;
         const booksHtml = page.items.map(book => {
             const creator = window.CatalogView.creator(book);
             const inCollection = book.collection_status !== false;
             const collectionMarker = `<span class="collection-marker ${inCollection ? 'in-collection' : 'not-in-collection'}" aria-label="${inCollection ? 'Saját példány' : 'Nincs meg'}">${inCollection ? '✓' : '−'}</span>`;
             const extraFields = window.CatalogView.fields(book).map(([label,value]) => `<span class="book-extra-field"><span class="book-extra-label">${label}</span> <span class="book-extra-value">${this.escapeHtml(value)}</span></span>`).join('');
+            const lines = {
+                badge:`<span class="media-type-badge">${this.getMediaTypeLabel(book.media_type)}</span>`,
+                game:this.gameLibrary?.card(book) || '',
+                title:`<h3 class="book-title">${this.escapeHtml(book.title)}</h3>`,
+                subtitle:book.subtitle ? `<p class="book-subtitle">${this.escapeHtml(book.subtitle)}</p>` : '',
+                creator:creator ? `<p class="book-authors">${this.escapeHtml(creator)}</p>` : '',
+                year:book.publication_year ? `<p class="book-year">${this.escapeHtml(book.publication_year)}</p>` : '',
+                extra:`<span class="book-extra-fields">${extraFields || '<span class="book-extra-field">További adatok nincsenek megadva</span>'}</span>`
+            };
 
             return `
             <button type="button" class="book-card" onclick="app.viewBook(${Number(book.id)})">
@@ -782,13 +848,7 @@ class App {
                     ${this.renderBookCoverSmall(book)}
                 </div>
                 <div class="book-info">
-                    <span class="media-type-badge">${this.getMediaTypeLabel(book.media_type)}</span>
-                    ${this.gameLibrary?.card(book) || ''}
-                    <h3 class="book-title">${this.escapeHtml(book.title)}</h3>
-                    ${book.subtitle ? `<p class="book-subtitle">${this.escapeHtml(book.subtitle)}</p>` : ''}
-                    ${creator ? `<p class="book-authors">${this.escapeHtml(creator)}</p>` : ''}
-                    ${book.publication_year ? `<p class="book-year">${this.escapeHtml(book.publication_year)}</p>` : ''}
-                    <span class="book-extra-fields">${extraFields || '<span class="book-extra-field">További adatok nincsenek megadva</span>'}</span>
+                    ${(cardOrder || Object.keys(lines)).map(key => lines[key]).join('')}
                 </div>
                 ${collectionMarker}
             </button>
@@ -819,7 +879,7 @@ class App {
     }
 
     async viewBook(bookId) {
-        if (this.gameLibrary?.confirmLeave && !this.gameLibrary.confirmLeave()) return;
+        if (this.gameLibrary?.context && this.hideForm() === false) return;
         const revision = this.renderRevision;
         const generation = catalogClient.generation;
         const selection = this.bookSelection = (this.bookSelection || 0) + 1;
@@ -853,9 +913,8 @@ class App {
             // Render the detail panel content
             detailPanel.innerHTML = `<div class="mobile-panel-header">
                 <button type="button" class="mobile-panel-back" onclick="app.backToLibrary()">← Katalógus</button>
-                <h2>Gyorsnézet</h2>
+                <h2>Elem adatai</h2>
             </div>${this.renderDetailPanel(book)}`;
-            if (book.media_type === 'game') this.gameLibrary?.open(book);
 
             // Add open class to show the panel with slide animation
             detailPanel.classList.add('open');
@@ -905,13 +964,15 @@ class App {
             return;
         }
         if (!current()) return;
+        const activeTab = document.querySelector('.item-sheet [data-sheet-tab][aria-selected="true"]')?.dataset.sheetTab;
         this.editingBookId = itemId;
         const itemData = { ...metadata, ...item };
         // A movie can store the original title independently in both sources.
         if (item.media_type === 'movie') itemData.original_title = metadata.original_title ?? item.original_title;
         const tabs = this.getTabsForMediaType(item.media_type);
+        const firstTab = Math.max(0, tabs.findIndex(tab => tab.id === activeTab));
         const tabButtons = tabs.map((tab, index) =>
-            `<button type="button" class="tab-button ${index === 0 ? 'active' : ''}"
+            `<button type="button" class="tab-button ${index === firstTab ? 'active' : ''}"
                      onclick="app.switchTab('${tab.id}')">${tab.label}</button>`
         ).join('');
         const tabContents = tabs.map((tab, index) => {
@@ -926,7 +987,7 @@ class App {
                 );
             }
             return `
-                <div id="${tab.id}-tab" class="tab-content ${index === 0 ? 'active' : ''}">
+                <div id="${tab.id}-tab" class="tab-content ${index === firstTab ? 'active' : ''}">
                     ${content}
                 </div>
             `;
@@ -940,8 +1001,8 @@ class App {
             'original_publish_date', 'original_country', 'original_language',
             'extras', 'owner', 'condition', 'signed_by', 'current_value',
             'reading_dates', 'tags', 'acquisition_date', 'acquisition_source',
-            'acquisition_price', 'rating', 'plot', 'notes', 'characters',
-            'covers', 'links', 'subjects'
+            'acquisition_price', 'rating', 'plot', 'notes',
+            'covers', 'subjects'
         ].map(field => `
             <input type="hidden" name="${field}" value="${this.escapeHtml(item[field] ?? '')}">
         `).join('');
@@ -950,7 +1011,7 @@ class App {
         container.innerHTML = `
             <div class="form-container">
                 <div class="modal-header-actions">
-                    <h2>Edit ${this.getMediaTypeLabel(item.media_type)}: ${this.escapeHtml(item.title)}</h2>
+                    <h2>${this.escapeHtml(item.title)} – szerkesztés</h2>
                     ${item.media_type === 'book' ? `
                         <button type="button" class="btn btn-secondary"
                                 onclick="app.showEditBookSearch(${Number(item.id)})">Search metadata</button>
@@ -959,13 +1020,12 @@ class App {
                 <div class="tabs">${tabButtons}</div>
                 <form id="edit-item-form"
                       onsubmit="event.preventDefault(); app.updateBook(${Number(item.id)}, this); return false;">
-                    ${this.renderMediaTypeSelect(item.media_type)}
                     ${tabContents}
                     ${preservedFields}
                 </form>
                 <div class="form-actions">
                     <button type="button" class="btn btn-primary" data-edit-save
-                            onclick="document.getElementById('edit-item-form').requestSubmit()">Update Item</button>
+                            onclick="document.getElementById('edit-item-form').requestSubmit()">Mentés</button>
                     <button type="button" class="btn btn-secondary" onclick="app.hideForm()">Cancel</button>
                 </div>
             </div>
@@ -974,9 +1034,13 @@ class App {
         const submit = container.querySelector('[data-edit-save]');
         submit.disabled = true;
         form.initialValues = new FormData(form);
+        this.bindMediaType(form, item, metadata);
         form.initialCovers = item.covers;
         this.mountCovers(form, item.media_type, item.id, item.item_instance);
-        form.querySelector('input[name="title"]').focus({preventScroll:true});
+        if (activeTab === 'covers' && this.coverManager?.state === 'idle') this.coverManager.load();
+        const picker = container.querySelector('.section-picker select');
+        const focus = firstTab ? (picker?.offsetWidth ? picker : container.querySelector('.tab-button.active')) : form.querySelector('input[name="title"]');
+        focus.focus({preventScroll:true});
         try {
             await this.loadContributorsForEdit(itemId);
             if (current()) submit.disabled = false;
@@ -1194,10 +1258,7 @@ class App {
 
                     <!-- Credits Tab -->
                     <div id="credits-tab" class="tab-content">
-                        <div class="form-group">
-                            <label>Characters</label>
-                            <textarea name="characters" rows="3">${this.escapeHtml(book.characters || '')}</textarea>
-                        </div>
+                        ${window.ItemRows.editor('characters',book.characters)}
                     </div>
 
                     <!-- Plot & Notes Tab -->
@@ -1226,7 +1287,7 @@ class App {
 
                     <!-- Links Tab -->
                     <div id="links-tab" class="tab-content">
-                        <p>Link management coming soon</p>
+                        ${this.getLinksTabContent(book)}
                     </div>
 
                 </form>
@@ -1238,6 +1299,8 @@ class App {
                 </div>
             </div>
         `;
+        window.ItemDetails.bindSectionPicker(container.querySelector('.tabs'),
+            this.getTabsForMediaType('book'),'main', id => this.switchTab(id));
         // Load authors for editing
         this.loadBookAuthorsForEdit(bookId);
     }
@@ -1934,6 +1997,7 @@ class App {
             const currentValue = (input.value || '').trim();
             if (applyOnlyEmpty && currentValue) return;
             input.value = value ?? '';
+            if (fieldName === 'links') input.dispatchEvent(new Event('change', {bubbles:true}));
         };
 
         if (selectedSet.has('title')) setFieldValue('title', result.title || '');
@@ -2288,6 +2352,7 @@ class App {
             const input = editForm.querySelector(`[name="${name}"]`);
             if (!input) return;
             input.value = value || '';
+            if (name === 'links') input.dispatchEvent(new Event('change', {bubbles:true}));
         };
 
         applyValue('title', snapshot.title);
@@ -2577,10 +2642,7 @@ class App {
                     <div id="credits-tab" class="tab-content">
                         <p class="help-text">Assign existing People and choose their role, including narrator for audiobooks.</p>
                         <div id="add-book-authors-section" class="book-authors-section"></div>
-                        <div class="form-group">
-                            <label>Additional Characters / Credits (JSON)</label>
-                            <textarea name="characters" rows="4" placeholder='[{"name":"Character","note":"..."}]'></textarea>
-                        </div>
+                        ${window.ItemRows.editor('characters',prefillData.characters)}
                     </div>
 
                     <!-- Plot & Notes Tab -->
@@ -2608,8 +2670,7 @@ class App {
 
                     <!-- Links Tab -->
                     <div id="links-tab" class="tab-content">
-                        <p class="help-text">Enter one HTTP(S) URL per line. Existing JSON arrays are also accepted.</p>
-                        <textarea name="links" rows="6" placeholder="https://example.com/item"></textarea>
+                        ${this.getLinksTabContent(prefillData)}
                     </div>
 
                 </form>
@@ -2624,6 +2685,8 @@ class App {
                 </div>
             </div>
         `;
+        window.ItemDetails.bindSectionPicker(container.querySelector('.tabs'),
+            this.getTabsForMediaType('book'),'main', id => this.switchTab(id));
         this.mountCovers(container.querySelector('#book-form'), 'book');
         // Initialize authors for new book
         this.displayBookAuthorsForNewBook();
@@ -2635,6 +2698,7 @@ class App {
 
     showAddItemForm(mediaType = 'book') {
         const container = this.openModalContainer();
+        this.newItemMediaType = mediaType;
 
         // Reset state
         this.pendingAuthors = [];
@@ -2676,8 +2740,7 @@ class App {
                     ${tabButtons}
                 </div>
 
-                <form id="item-form" onsubmit="event.preventDefault(); app.saveItem(this, '${mediaType}'); return false;">
-                    <input type="hidden" name="media_type" value="${mediaType}">
+                <form id="item-form" onsubmit="event.preventDefault(); app.saveItem(this, this.elements.media_type.value); return false;">
                     ${tabContents}
 
                     <div class="form-actions">
@@ -2688,79 +2751,33 @@ class App {
             </div>
         `;
 
-        this.mountCovers(container.querySelector('#item-form'), mediaType);
+        const form = container.querySelector('#item-form');
+        this.bindMediaType(form, {media_type:mediaType}, {});
+        this.mountCovers(form, mediaType);
         this.displayContributorsForNewItem();
     }
 
     getTabsForMediaType(mediaType) {
-        // Common tabs for all media types
-        const commonTabs = [
-            { id: 'main', label: 'Main' },
-            { id: 'personal', label: 'Personal' },
-            { id: 'plot-notes', label: 'Plot & Notes' },
+        const specific = {
+            book: { id: 'details', label: 'Kiadás' },
+            comic: { id: 'series-info', label: 'Sorozat' },
+            movie: { id: 'production', label: 'Gyártás' },
+            game: { id: 'game-details', label: 'Játékadatok' },
+            music: { id: 'music-details', label: 'Kiadás és számok' },
+            board_game: { id: 'board-game-details', label: 'Játékadatok' }
+        };
+        const credits = { movie: 'Szereplők és stáb', music: 'Előadók és közreműködők', board_game: 'Tervezők és illusztrátorok' };
+        const notes = { music: 'Jegyzetek', board_game: 'Leírás és jegyzetek' };
+        const known = Object.hasOwn(specific, mediaType);
+        return [
+            { id: 'main', label: 'Alapadatok' },
+            ...(known ? [specific[mediaType]] : []),
+            { id: 'personal', label: 'Saját példány' },
+            ...(known ? [{ id: 'credits', label: credits[mediaType] || 'Közreműködők' }] : []),
+            { id: 'plot-notes', label: Object.hasOwn(notes, mediaType) ? notes[mediaType] : 'Tartalom és jegyzetek' },
             { id: 'covers', label: 'Borítók' },
             { id: 'links', label: 'Linkek' }
         ];
-
-        // Type-specific tabs
-        const typeTabs = {
-            'book': [
-                { id: 'main', label: 'Main' },
-                { id: 'details', label: 'Publication Details' },
-                { id: 'personal', label: 'Personal' },
-                { id: 'credits', label: 'Credits' },
-                { id: 'plot-notes', label: 'Plot & Notes' },
-                { id: 'covers', label: 'Borítók' },
-                { id: 'links', label: 'Linkek' }
-            ],
-            'comic': [
-                { id: 'main', label: 'Main' },
-                { id: 'series-info', label: 'Series Info' },
-                { id: 'personal', label: 'Personal' },
-                { id: 'credits', label: 'Credits' },
-                { id: 'plot-notes', label: 'Plot & Notes' },
-                { id: 'covers', label: 'Borítók' },
-                { id: 'links', label: 'Linkek' }
-            ],
-            'movie': [
-                { id: 'main', label: 'Main' },
-                { id: 'production', label: 'Production' },
-                { id: 'personal', label: 'Personal' },
-                { id: 'credits', label: 'Cast & Crew' },
-                { id: 'plot-notes', label: 'Plot & Notes' },
-                { id: 'covers', label: 'Borítók' },
-                { id: 'links', label: 'Linkek' }
-            ],
-            'game': [
-                { id: 'main', label: 'Main' },
-                { id: 'game-details', label: 'Game Details' },
-                { id: 'personal', label: 'Personal' },
-                { id: 'credits', label: 'Credits' },
-                { id: 'plot-notes', label: 'Plot & Notes' },
-                { id: 'covers', label: 'Borítók' },
-                { id: 'links', label: 'Linkek' }
-            ],
-            'music': [
-                { id: 'main', label: 'Main' },
-                { id: 'music-details', label: 'Release & Tracks' },
-                { id: 'personal', label: 'Personal' },
-                { id: 'credits', label: 'Artists & Credits' },
-                { id: 'plot-notes', label: 'Notes' },
-                { id: 'covers', label: 'Borítók' },
-                { id: 'links', label: 'Linkek' }
-            ],
-            'board_game': [
-                { id: 'main', label: 'Main' },
-                { id: 'board-game-details', label: 'Game Details' },
-                { id: 'personal', label: 'Personal' },
-                { id: 'credits', label: 'Designers & Artists' },
-                { id: 'plot-notes', label: 'Description & Notes' },
-                { id: 'covers', label: 'Borítók' },
-                { id: 'links', label: 'Linkek' }
-            ]
-        };
-
-        return typeTabs[mediaType] || commonTabs;
     }
 
     getTabContent(tabId, mediaType, itemData) {
@@ -2794,6 +2811,85 @@ class App {
         }
     }
 
+    bindMediaType(form, item, metadata) {
+        const editor = form.closest('.form-container');
+        const bindPicker = tabs => window.ItemDetails.bindSectionPicker(editor.querySelector('.tabs'),
+            tabs, form.querySelector('.tab-content.active').id.slice(0,-4), id => this.switchTab(id));
+        bindPicker(this.getTabsForMediaType(item.media_type));
+        const isNew = form.id === 'item-form';
+        let current = item.media_type;
+        const panels = new Map();
+        const shared = {...item};
+        // Keep drafts in detached panels. Only the active type participates in
+        // validation and FormData. The shared tabs (including covers) stay mounted.
+        const rememberPanel = panel => {
+            for (const field of panel.querySelectorAll('[name]')) {
+                field.initialValue = field.type === 'checkbox' ? field.checked : field.value;
+            }
+        };
+        const first = form.querySelector('#main-tab')?.nextElementSibling;
+        if (!first || !form.elements.media_type) return;
+        rememberPanel(first);
+        panels.set(current,first);
+        form.addEventListener('change', event => {
+            const select = event.target;
+            if (select.name !== 'media_type' || current === select.value) return;
+            const next = select.value;
+            const previous = panels.get(current);
+            const dirty = [...previous.querySelectorAll('[name]')].some(field =>
+                field.initialValue !== (field.type === 'checkbox' ? field.checked : field.value));
+            if (form.dataset.saving || this.coverManager?.busy || this.coverManager?.pending ||
+                (dirty && !window.confirm('Az aktuális típus külön fülén módosításaid vannak. Mentéskor csak a kiválasztott típus mezői mentődnek. Folytatod a váltást?'))) {
+                select.value = current;
+                return;
+            }
+            const main = form.querySelector('#main-tab');
+            for (const input of main.querySelectorAll('[name]')) shared[input.name] = input.value;
+            shared.collection_status = shared.collection_status === 'true';
+            const tabs = this.getTabsForMediaType(next);
+            const specific = tabs[1];
+            if (!panels.has(next)) {
+                const panel = document.createElement('div');
+                panel.id = specific.id + '-tab';
+                panel.className = 'tab-content';
+                const values = {...metadata, ...item};
+                if (next === 'movie') values.original_title = metadata.original_title ?? '';
+                panel.innerHTML = this.getTabContent(specific.id,next,values);
+                rememberPanel(panel);
+                panels.set(next,panel);
+            }
+            previous.replaceWith(panels.get(next));
+            current = next;
+            main.innerHTML = this.getMainTabContent(next,shared);
+            const notice = main.querySelector('[data-type-notice]');
+            if (!isNew && next !== item.media_type) {
+                notice.hidden = false;
+                notice.textContent = 'A típus mentéskor változik meg. A korábbi típus mentett adatai megmaradnak a részletekben.';
+            }
+            const buttons = editor.querySelectorAll('.tabs .tab-button');
+            tabs.forEach(({id,label},i) => {
+                buttons[i].textContent = label;
+                buttons[i].setAttribute('onclick', `app.switchTab('${id}')`);
+            });
+            bindPicker(tabs);
+            if (isNew) {
+                this.newItemMediaType = next;
+                editor.querySelector('h2').textContent = 'Új tétel – ' + this.getMediaTypeLabel(next);
+                form.querySelector('[type=submit]').textContent = 'Mentés';
+                if (this.coverManager) {
+                    this.coverManager.type = next;
+                    this.coverManager.render();
+                }
+                this.displayContributorsForNewItem();
+            } else {
+                const search = editor.querySelector('[onclick*="showEditBookSearch"]');
+                if (search) search.hidden = next !== 'book';
+                this.displayContributorsForEdit();
+            }
+            form.elements.media_type.focus({preventScroll:true});
+        });
+    }
+
     getMainTabContent(mediaType, itemData) {
         const titleLabels = {
             'game': 'Game Title',
@@ -2814,6 +2910,13 @@ class App {
         };
 
         return `
+            <div class="form-group">
+                <label for="item-media-type">Médiatípus</label>
+                <select id="item-media-type" name="media_type">
+                    ${Object.keys(identifierLabels).map(type => `<option value="${type}" ${type === mediaType ? 'selected' : ''}>${this.getMediaTypeLabel(type)}</option>`).join('')}
+                </select>
+                <p data-type-notice role="status" class="help-text" hidden></p>
+            </div>
             <div class="form-group">
                 <label>${titleLabel} *</label>
                 <input type="text" name="title" value="${this.escapeHtml(itemData.title ?? '')}" required>
@@ -3157,25 +3260,9 @@ class App {
 
     getCreditsTabContent(mediaType, itemData) {
         return `
-            <p class="help-text">Assign existing People as ${this.getCreatorLabel(mediaType)} and choose their role.</p>
             <div id="item-contributors-section" class="book-authors-section"></div>
-            <div class="form-group">
-                <label>Additional Characters / Credits (JSON)</label>
-                <textarea name="characters" rows="4" placeholder='[{"name":"Character","note":"..."}]'>${this.escapeHtml(itemData.characters ?? '')}</textarea>
-            </div>
+            ${window.ItemRows.editor('characters',itemData.characters)}
         `;
-    }
-
-    getCreatorLabel(mediaType) {
-        const labels = {
-            'book': 'authors',
-            'comic': 'writers, artists, mangaka, and other creators',
-            'movie': 'cast and crew',
-            'game': 'developers and contributors',
-            'music': 'artists, composers, conductors, and musicians',
-            'board_game': 'designers, artists, and other creators'
-        };
-        return labels[mediaType] || 'creators';
     }
 
     getContributorRoles(mediaType) {
@@ -3203,9 +3290,11 @@ class App {
     }
 
     contributorRoleOptions(mediaType, selectedRole) {
-        return this.getContributorRoles(mediaType).map(role => `
-            <option value="${role}" ${role === selectedRole ? 'selected' : ''}>
-                ${role.replaceAll('_', ' ')}
+        const roles = this.getContributorRoles(mediaType);
+        if (selectedRole && !roles.includes(selectedRole)) roles.push(selectedRole);
+        return roles.map(role => `
+            <option value="${this.escapeHtml(role)}" ${role === selectedRole ? 'selected' : ''}>
+                ${this.escapeHtml(this.roleLabel(role))}
             </option>
         `).join('');
     }
@@ -3215,38 +3304,7 @@ class App {
         if (!section) return;
         if (this.people.length === 0) await this.loadPeopleOnly();
 
-        const mediaType = this.newItemMediaType || 'book';
-        const rows = this.pendingContributors.map((contributor, index) => {
-            const person = this.people.find(candidate => candidate.id === contributor.person_id);
-            return `
-                <div class="contributor-item">
-                    <strong>${this.escapeHtml(person?.name || `Person #${contributor.person_id}`)}</strong>
-                    <select onchange="app.updatePendingContributor(${index}, 'role_type', this.value)">
-                        ${this.contributorRoleOptions(mediaType, contributor.role_type)}
-                    </select>
-                    <input type="text" placeholder="Character / credited as"
-                           value="${this.escapeHtml(contributor.character_name || '')}"
-                           oninput="app.updatePendingContributor(${index}, 'character_name', this.value)">
-                    <button type="button" class="btn-remove"
-                            onclick="app.removePendingContributor(${index})">×</button>
-                </div>
-            `;
-        }).join('');
-
-        const availablePeople = this.people.filter(person =>
-            !this.pendingContributors.some(contributor => contributor.person_id === person.id)
-        );
-        section.innerHTML = `
-            <div class="book-authors">
-                <h3>People & Roles</h3>
-                ${rows || '<p class="empty-authors">No contributors assigned</p>'}
-                <select onchange="app.addPendingContributor(this.value); this.value = '';">
-                    <option value="">Add a person…</option>
-                    ${availablePeople.map(person => `<option value="${Number(person.id)}">${this.escapeHtml(person.name)}</option>`).join('')}
-                </select>
-                ${this.people.length === 0 ? '<p class="help-text">Create People on the People page first.</p>' : ''}
-            </div>
-        `;
+        if (section.isConnected) this.renderContributorRows(section, this.newItemMediaType, this.pendingContributors, false);
     }
 
     addPendingContributor(personId) {
@@ -3288,46 +3346,45 @@ class App {
     displayContributorsForEdit() {
         const section = document.getElementById('edit-item-contributors-section');
         if (!section) return;
-        const item = this.books.find(candidate => candidate.id === this.editingBookId);
-        const mediaType = item?.media_type || 'book';
-        const rows = this.pendingContributorsForEdit.map((contributor, index) => {
-            const person = this.people.find(candidate => candidate.id === contributor.person_id);
-            return `
-                <div class="contributor-item">
-                    <strong>${this.escapeHtml(person?.name || `Person #${contributor.person_id}`)}</strong>
-                    <select onchange="app.updatePendingContributorForEdit(${index}, 'role_type', this.value)">
-                        ${this.contributorRoleOptions(mediaType, contributor.role_type)}
-                    </select>
-                    <input type="text" placeholder="Character / credited as"
-                           value="${this.escapeHtml(contributor.character_name || '')}"
-                           oninput="app.updatePendingContributorForEdit(${index}, 'character_name', this.value)">
-                    <button type="button" class="btn-remove"
-                            onclick="app.removePendingContributorForEdit(${index})">×</button>
-                </div>
-            `;
-        }).join('');
-        const availablePeople = this.people.filter(person =>
-            !this.pendingContributorsForEdit.some(contributor => contributor.person_id === person.id)
-        );
-        section.innerHTML = `
-            <div class="book-authors">
-                <h3>People & Roles</h3>
-                ${rows || '<p class="empty-authors">No contributors assigned</p>'}
-                <select onchange="app.addPendingContributorForEdit(this.value); this.value = '';">
-                    <option value="">Add a person…</option>
-                    ${availablePeople.map(person => `<option value="${Number(person.id)}">${this.escapeHtml(person.name)}</option>`).join('')}
+        this.renderContributorRows(section,section.closest('form').elements.media_type.value,this.pendingContributorsForEdit,true);
+    }
+
+    renderContributorRows(section,mediaType,contributors,editing) {
+        const suffix = editing ? 'ForEdit' : '';
+        const rows = contributors.map((contributor,index) => {
+            const person = this.people.find(p => p.id === contributor.person_id);
+            const name = this.escapeHtml(person?.name || 'Személy #' + contributor.person_id);
+            return `<div class="contributor-item">
+                <strong>${name}</strong>
+                <select aria-label="${name} szerepköre" onchange="app.updatePendingContributor${suffix}(${index}, 'role_type', this.value)">
+                    ${this.contributorRoleOptions(mediaType, contributor.role_type)}
                 </select>
-            </div>
-        `;
+                <input type="text" aria-label="${name} szerepe vagy feltüntetett neve" placeholder="Szerep vagy feltüntetett név"
+                       value="${this.escapeHtml(contributor.character_name || '')}"
+                       oninput="app.updatePendingContributor${suffix}(${index}, 'character_name', this.value)">
+                <button type="button" class="sheet-tool" aria-label="${name} eltávolítása"
+                        onclick="app.removePendingContributor${suffix}(${index})">Eltávolítás</button>
+            </div>`;
+        }).join('');
+        const available = this.people.filter(person => !contributors.some(row => row.person_id === person.id));
+        section.innerHTML = `<div class="book-authors form-group">
+            <h4>Kapcsolt személyek</h4>
+            ${rows}
+            ${available.length ? `<select aria-label="Személy hozzáadása" onchange="app.addPendingContributor${suffix}(this.value)">
+                <option value="">Személy hozzáadása…</option>
+                ${available.map(person => '<option value="' + Number(person.id) + '">' + this.escapeHtml(person.name) + '</option>').join('')}
+            </select>` : ''}
+            ${!this.people.length ? '<p class="help-text">A Személyek oldalon felvett embereket itt kapcsolhatod a tételhez.</p>' : ''}
+        </div>`;
     }
 
     addPendingContributorForEdit(personId) {
         const id = parseInt(personId);
         if (!id || this.pendingContributorsForEdit.some(contributor => contributor.person_id === id)) return;
-        const item = this.books.find(candidate => candidate.id === this.editingBookId);
+        const mediaType = document.getElementById('edit-item-form').elements.media_type.value;
         this.pendingContributorsForEdit.push({
             person_id: id,
-            role_type: this.getDefaultContributorRole(item?.media_type),
+            role_type: this.getDefaultContributorRole(mediaType),
             character_name: null
         });
         this.displayContributorsForEdit();
@@ -3383,45 +3440,6 @@ class App {
         return value === true || String(value).toLowerCase() === 'true' || String(value) === '1';
     }
 
-    linksToTextarea(value) {
-        return window.ItemDetails.links(value).join('\n');
-    }
-
-    normalizeLinks(value) {
-        const rows = window.ItemDetails.links(value);
-        return rows.length ? JSON.stringify(rows) : null;
-    }
-
-    refreshItemLinks(input) {
-        const list = input.parentElement.querySelector('[data-link-preview]');
-        list.innerHTML = window.ItemDetails.linkList(window.ItemDetails.links(input.value),true);
-    }
-
-    removeItemLink(index) {
-        const input = document.querySelector('#links-tab textarea[name="links"]');
-        const rows = window.ItemDetails.links(input.value);
-        rows.splice(index,1);
-        input.value = rows.join('\n');
-        this.refreshItemLinks(input);
-        input.focus();
-    }
-
-    validateItemLinks(form) {
-        const input = form.querySelector('#links-tab textarea[name="links"]');
-        if (!input) return true;
-        const previous = new Set(window.ItemDetails.links(input.defaultValue));
-        const invalid = window.ItemDetails.links(input.value).some(row =>
-            !previous.has(row) && !window.ItemDetails.external(row));
-        if (invalid) {
-            form.closest('.form-container').querySelector('.tab-button[onclick*="links"]').click();
-            input.focus();
-            input.setCustomValidity('Az új hivatkozás teljes http:// vagy https:// cím legyen.');
-            input.reportValidity();
-            input.setCustomValidity('');
-        }
-        return !invalid;
-    }
-
     getPlotNotesTabContent(itemData) {
         return `
             <div class="form-group">
@@ -3471,16 +3489,11 @@ class App {
     }
 
     getLinksTabContent(itemData) {
-        return `<div class="link-editor">
-            <label for="item-links">Hivatkozások</label>
-            <p id="link-help">Soronként egy teljes HTTP- vagy HTTPS-címet adj meg. A korábbi bejegyzéseket is megtartjuk.</p>
-            <textarea id="item-links" aria-describedby="link-help" name="links" rows="4" placeholder="https://example.com/item" oninput="app.refreshItemLinks(this)">${this.escapeHtml(this.linksToTextarea(itemData.links))}</textarea>
-            <div data-link-preview>${window.ItemDetails.linkList(window.ItemDetails.links(itemData.links),true)}</div>
-        </div>`;
+        return window.ItemRows.editor('links',itemData.links);
     }
 
     async saveItem(form, mediaType) {
-        if (!this.validateItemLinks(form)) return;
+        if (!window.ItemRows.validate(form)) return;
         const data = new FormData(form);
         const itemData = {
             media_type: mediaType,
@@ -3526,7 +3539,7 @@ class App {
             plot: data.get('plot') || null,
             notes: data.get('notes') || null,
             characters: data.get('characters') || null,
-            links: this.normalizeLinks(data.get('links'))
+            links: data.get('links') || null
         };
         const typeMetadata = {};
         form.querySelectorAll('[name^="meta_"]').forEach((field) => {
@@ -3863,8 +3876,7 @@ class App {
 
                         <!-- Credits Tab -->
                         <div id="credits-tab" class="tab-content">
-                            <p>Credits will be implemented in a future story.</p>
-                            <p>Special roles like Translator, Cover Artist, Editor will be managed here.</p>
+                            ${window.ItemRows.editor('characters',book.characters)}
                         </div>
 
                         <!-- Plot & Notes Tab -->
@@ -3893,8 +3905,7 @@ class App {
 
                         <!-- Links Tab -->
                         <div id="links-tab" class="tab-content">
-                            <p>External links will be implemented in a future story.</p>
-                            <textarea name="links" rows="2" placeholder="JSON array of URLs">${this.escapeHtml(book.links || '')}</textarea>
+                            ${this.getLinksTabContent(book)}
                         </div>
 
                         <div class="form-actions">
@@ -3927,13 +3938,17 @@ class App {
         });
         // Show selected tab content
         document.getElementById(tabName + '-tab').classList.add('active');
-        // Add active class to clicked button
-        event.target.classList.add('active');
+        const button = document.querySelector(`.tab-button[onclick="app.switchTab('${tabName}')"]`);
+        button?.classList.add('active');
+        const picker = button?.closest('.form-container')?.querySelector('.section-picker select');
+        if (picker) picker.value = tabName;
+        else button?.scrollIntoView({block:'nearest',inline:'nearest'});
         const manager = this.coverManager;
         if (tabName === 'covers' && manager?.itemId && manager.state === 'idle') manager.load();
     }
 
     async saveBook(form) {
+        if (!window.ItemRows.validate(form)) return;
         const data = new FormData(form);
         const typeMetadata = {};
         form.querySelectorAll('[name^="meta_"]').forEach(field => {
@@ -3991,7 +4006,7 @@ class App {
             notes: data.get('notes') || null,
             characters: data.get('characters') || null,
             covers: data.get('covers') || null,
-            links: this.normalizeLinks(data.get('links')),
+            links: data.get('links') || null,
             subjects: data.get('subjects') || null,
             rare: data.has('rare')
         };
@@ -4013,7 +4028,7 @@ class App {
             return;
         }
         if (form.initialValues && form.closest('.form-container').querySelector('[data-edit-save]').disabled) return;
-        if (!this.validateItemLinks(form)) return;
+        if (!window.ItemRows.validate(form)) return;
         if (form.dataset.enrichmentStale) {
             alert('Copy any unsaved edits, then cancel and reopen the editor before saving. The last metadata update could not be verified.');
             return;
@@ -4074,7 +4089,7 @@ class App {
             plot: data.get('plot') || null,
             notes: data.get('notes') || null,
             characters: data.get('characters') || null,
-            links: this.normalizeLinks(data.get('links')),
+            links: data.get('links') || null,
             subjects: data.get('subjects') || null,
             rare: rareCheckbox ? rareCheckbox.checked : (existingItem?.rare ?? false)
         };
@@ -4086,8 +4101,8 @@ class App {
                 if (data.get(key) === form.initialValues.get(key)) delete bookData[key];
             }
             for (const key of Object.keys(typeMetadata)) {
-                const name = 'meta_' + key;
-                if (data.get(name) === form.initialValues.get(name)) delete typeMetadata[key];
+                const field = form.elements['meta_' + key];
+                if (field.initialValue === (field.type === 'checkbox' ? field.checked : field.value)) delete typeMetadata[key];
             }
         }
         if (this.pendingImportedCoverPathEdit) {
@@ -4119,6 +4134,14 @@ class App {
             });
 
             if (!current()) return;
+            if (response.status === 409 && bookData.media_type && existingItem?.media_type === 'game') {
+                this.switchTab('main');
+                const notice = form.querySelector('[data-type-notice]');
+                notice.hidden = false;
+                notice.textContent = 'A módosítás nem menthető. A kapcsolt példánnyal, forrással vagy DLC-vel rendelkező játék típusa nem módosítható.';
+                form.elements.media_type.focus();
+                return;
+            }
             if (response.status === 409 && 'expected_covers' in bookData) {
                 alert('A képlista időközben megváltozott. A mentés elmaradt. Nyisd meg újra az adatlapot.');
                 return;
@@ -4202,6 +4225,10 @@ class App {
     }
 
     hideForm(force = false) {
+        if (this.gameLibrary?.context) {
+            if (!force && !this.gameLibrary.confirmLeave()) return false;
+            this.gameLibrary.close();
+        }
         if (!force && this.coverManager?.active()) {
             if (this.coverManager.busy || document.querySelector('#book-form[data-saving],#item-form[data-saving]')) return false;
             if (this.coverManager.pending && !window.confirm('A képművelet ellenőrzése még nem fejeződött be. Bezáráskor az újrapróbálás lehetősége elvész. Bezárod?')) return false;
@@ -4251,7 +4278,7 @@ class App {
             const bookPeople = await response.json();
             if (revision !== this.renderRevision || generation !== catalogClient.generation || this.selectedBook?.id !== bookId) return;
             this.displayBookAuthorsReadOnly(bookId, bookPeople);
-            this.displayBookAuthorsReadOnlyPanel(bookId, bookPeople);
+            this.displayBookAuthorsReadOnly(bookId, bookPeople, 'book-authors-section-panel');
         } catch (error) {
             console.error('Error loading book authors:', error);
             const section = document.getElementById('book-authors-section');
@@ -4421,22 +4448,22 @@ class App {
         if (dropdown) dropdown.style.display = 'none';
     }
 
-    displayBookAuthorsReadOnly(bookId, bookPeople) {
+    displayBookAuthorsReadOnly(bookId, bookPeople, sectionId = 'book-authors-section') {
         // Read-only display for detail view (no add/remove buttons)
-        const section = document.getElementById('book-authors-section');
+        const section = document.getElementById(sectionId);
         if (!section) return;
 
         let html = '<div class="book-authors">';
         html += '<h3>People & Credits</h3>';
 
         if (bookPeople.length === 0) {
-            html += '<p class="empty-authors">No contributors assigned</p>';
+            html += '<p class="empty-authors">' + this.escapeHtml(this.selectedBook?.authors || 'Nincs megadott közreműködő.') + '</p>';
         } else {
             html += '<div class="author-list">';
             bookPeople.forEach(contributor => {
                 const person = this.people.find(p => p.id === contributor.person_id);
                 const personName = person ? person.name : `Person #${contributor.person_id}`;
-                const role = contributor.role_type.replaceAll('_', ' ');
+                const role = this.roleLabel(contributor.role_type);
                 const character = contributor.character_name
                     ? ` · ${this.escapeHtml(contributor.character_name)}`
                     : '';
@@ -4453,8 +4480,7 @@ class App {
         section.innerHTML = html;
     }
 
-    creditList(contributors) {
-        if (!contributors.length) return '';
+    roleLabel(role) {
         const roles = {
             author:'Szerző', editor:'Szerkesztő', translator:'Fordító', illustrator:'Illusztrátor',
             cover_artist:'Borító', narrator:'Narrátor', photographer:'Fotós', writer:'Író',
@@ -4467,16 +4493,16 @@ class App {
             plotter:'Történet', painter:'Festő', separator:'Színbontó', cover_penciller:'Borítórajz',
             cover_inker:'Borítókihúzás', cover_colorist:'Borítószínezés', editor_in_chief:'Főszerkesztő'
         };
-        return window.ItemDetails.section('Alkotók és közreműködők', contributors.map(row => {
-            const person = this.people.find(p => p.id === row.person_id);
-            const role = Object.hasOwn(roles,row.role_type) ? roles[row.role_type] : row.role_type;
-            return `<p><b>${this.escapeHtml(person?.name || 'Személy #' + row.person_id)}</b> · ${this.escapeHtml(role)}${row.character_name ? ' · ' + this.escapeHtml(row.character_name) : ''}</p>`;
-        }).join(''));
+        return Object.hasOwn(roles,role) ? roles[role] : String(role || '').replaceAll('_',' ');
     }
 
-    displayBookAuthorsReadOnlyPanel(bookId, bookPeople) {
-        const section = document.getElementById('book-authors-section-panel');
-        if (section) section.innerHTML = this.creditList(bookPeople);
+    creditList(contributors) {
+        if (!contributors.length) return '';
+        return window.ItemDetails.section('Alkotók és közreműködők', contributors.map(row => {
+            const person = this.people.find(p => p.id === row.person_id);
+            const role = this.roleLabel(row.role_type);
+            return `<p><b>${this.escapeHtml(person?.name || 'Személy #' + row.person_id)}</b> · ${this.escapeHtml(role)}${row.character_name ? ' · ' + this.escapeHtml(row.character_name) : ''}</p>`;
+        }).join(''));
     }
 
     showAddAuthorDropdown(bookId) {
@@ -4735,7 +4761,7 @@ class App {
         const form = document.getElementById('book-form-container');
         if (form?.classList.contains('active')) {
             if (form.querySelector('form[data-saving]') || this.coverManager?.busy) return true;
-            if (form.querySelector('form') && !window.confirm('Elveted az űrlap módosításait?')) return true;
+            if (!this.gameLibrary?.context && form.querySelector('form') && !window.confirm('Elveted az űrlap módosításait?')) return true;
             this.hideForm();
             return true;
         }
