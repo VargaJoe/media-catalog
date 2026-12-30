@@ -17,7 +17,7 @@ const reviewOnly = process.argv.includes('--review-only');
 const scrollSortOnly = process.argv.includes('--scroll-sort-only');
 const skins = [
     ['dense-v1', 'Borítópolc'], ['comfortable-v1', 'Lista'],
-    ['detailed-v1', 'Részletes'], ['timeline-v1', 'Gyűjtemény'],
+    ['detailed-v1', 'Részletes'], ['timeline-v1', 'Alkony'],
 ];
 const viewports = [
     { width: 320, height: 700 }, { width: 390, height: 844 },

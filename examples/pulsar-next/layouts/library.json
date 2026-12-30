@@ -1,0 +1,97 @@
+{
+  "grid": {
+    "gap": 24,
+    "columns": [
+      {
+        "from": 0,
+        "count": 1
+      },
+      {
+        "from": 720,
+        "count": 2
+      },
+      {
+        "from": 1120,
+        "count": 3
+      },
+      {
+        "from": 1560,
+        "count": 4
+      }
+    ]
+  },
+  "card": {
+    "layout": {
+      "row": [
+        {
+          "cover": {
+            "width": 128,
+            "fit": "contain",
+            "radius": 9,
+            "control": {
+              "min": 88,
+              "max": 160,
+              "step": 4
+            }
+          }
+        },
+        {
+          "stack": [
+            {
+              "row": [
+                {
+                  "badge": "mediaType"
+                },
+                {
+                  "marker": "owned"
+                }
+              ]
+            },
+            {
+              "field": "title",
+              "style": "title",
+              "lines": 2
+            },
+            {
+              "field": "creator",
+              "style": "muted",
+              "lines": 1
+            },
+            {
+              "row": [
+                {
+                  "field": "publication_year"
+                },
+                {
+                  "field": "genre"
+                }
+              ],
+              "separator": "dot"
+            },
+            {
+              "byType": {
+                "movie": "runtime",
+                "book": "pages",
+                "comic": "issue_no",
+                "music": "track_count",
+                "game": "platform",
+                "board_game": "players"
+              },
+              "fallback": "format",
+              "style": "accent"
+            },
+            {
+              "field": "rating",
+              "style": "score"
+            }
+          ]
+        }
+      ]
+    },
+    "compact": {
+      "below": 368,
+      "coverWidth": 94,
+      "titleSize": 18
+    }
+  }
+}

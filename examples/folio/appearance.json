@@ -1,0 +1,16 @@
+{
+  "palette": "system",
+  "card": {
+    "surface": "surface",
+    "opacity": 100,
+    "border": "border",
+    "radius": 4,
+    "padding": 18
+  },
+  "text": {
+    "title": {"family": "serif", "size": 24, "weight": 600},
+    "body": {"family": "sans", "size": 15, "weight": 400},
+    "eyebrow": {"family": "sans", "size": 13, "weight": 500}
+  },
+  "customizable": ["cover.width"]
+}

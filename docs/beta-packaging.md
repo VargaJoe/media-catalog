@@ -75,10 +75,10 @@ npm run android:sync
 ./android/gradlew.bat -p android :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-For the non-debuggable **beta** variant, the packaging script requires an
-existing Android debug keystore matching the policy certificate. The signing
-key is external to the checkout. Use this command only in an environment
-with that identity available.
+For the non-debuggable **beta** variant, use PowerShell 7 on the signing
+workstation. Gradle produces an unsigned APK. The packaging script signs it
+with the Android SDK after assembly and verifies the APK before publishing
+it to the local artifact directory.
 
 ```powershell
 ./scripts/build_android_debug.ps1 -Python .venv-desktop/Scripts/python.exe
@@ -88,8 +88,48 @@ The script synchronizes the UI, resolves verified runtime artifacts and their
 notices, runs the beta assembly, tests and lint, and checks the APK signer.
 The resulting package is
 `artifacts/0.6.0-beta.8/MediaCatalog-0.6.0-beta.8-android-beta.apk`.
-The beta configuration is intended for sideload testing. A locally signed
-debug APK cannot update an installation with a different signer.
+
+### Android signing profile and recovery
+
+Android 9 and newer use the Media Catalog certificate through
+[APK signer rotation](https://developer.android.com/tools/apksigner).
+Android 7 and 8 require the previous signer for in-place updates. Keep both
+stores and the signed rotation proof while supporting these Android versions.
+The packaging policy pins the proof and both certificate fingerprints.
+The final check verifies the APK across API 24–27 and 28–36, the ordered
+certificate chain and the previous signer's capabilities. The previous certificate
+retains installed-data and signature-permission trust. AndroidX declares
+a signature-level receiver permission that needs this continuity during
+an update. Apps signed with the previous key may therefore qualify for
+signature permissions. Review this before adding any new ones. Shared UID,
+rollback and authentication capabilities stay disabled for that signer.
+Use disposable devices for development builds.
+
+Keep all signing files outside the checkout in a private Windows user directory.
+The default profile is `$HOME/.codex/signing/media-catalog`. Override it with
+`-SigningDirectory` using an absolute path. Restore these files from verified
+backups into a new profile, leaving the backups untouched.
+
+- `media-catalog.p12` contains alias `media-catalog`.
+- `media-catalog.lineage` contains the public proof of rotation.
+- Keep the previous store (alias `androiddebugkey`) separate. Pass its absolute
+  path with `-PreviousKeyStore` if it differs from `$HOME/.android/debug.keystore`.
+
+Use each restored store's own password for both the store and key. Create the
+two local password files under the Windows account that runs packaging.
+These DPAPI files are specific to that account and machine.
+Set `$SigningDirectory` to the restored profile directory before running these
+commands.
+
+```powershell
+Read-Host 'Media Catalog store password' -AsSecureString |
+    ConvertFrom-SecureString | Out-File "$SigningDirectory/signing.dpapi" -NoClobber
+Read-Host 'Previous store password' -AsSecureString |
+    ConvertFrom-SecureString | Out-File "$SigningDirectory/previous.dpapi" -NoClobber
+```
+
+Verify an update over the previous beta on a disposable emulator
+before distribution. Never regenerate a missing signing identity.
 
 ## Inspect the results
 

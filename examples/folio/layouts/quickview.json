@@ -1,0 +1,15 @@
+{
+  "customizable": true,
+  "header": {
+    "coverWidth": 112,
+    "fields": ["title", "creator"]
+  },
+  "sections": [
+    {"id": "access", "title": "Hol találom?", "fields": ["location", "format", "quantity"], "style": "facts"},
+    {"id": "publication", "title": "Kiadás", "fields": ["publisher", "publication_year", "edition", "language"]},
+    "type",
+    {"id": "story", "title": "Tartalom", "fields": ["plot", "notes"], "style": "prose"},
+    "characters",
+    "links"
+  ]
+}

@@ -12,6 +12,12 @@ class ItemRepository(ABC):
         pass
 
     @abstractmethod
+    def get_item_summaries(self, item_ids: List[int], *,
+                           allowed_media_types: Collection[str]) -> List[Dict[str, Any]]:
+        """Return the permitted shelf facts in request order."""
+        pass
+
+    @abstractmethod
     def get_creator_summary(self) -> Dict[int, str]:
         """Return primary creator labels by item ID, excluding free-text authors."""
         pass

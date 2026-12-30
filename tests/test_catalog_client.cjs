@@ -412,6 +412,45 @@ test('old server discovery and failed server-side logout have distinct outcomes'
     assert.equal(client.token, null);
 });
 
+test('a remote list can keep making progress past 30s but stalls and expired sessions are bounded', async t => {
+    t.mock.timers.enable({apis:['setTimeout']});
+    const turn = () => new Promise(resolve=>setImmediate(resolve));
+    const progress = [];
+    let body;
+    const client = native(async()=>new Response(new ReadableStream({start(stream){body=stream;}})));
+    client.state = 'ready';
+    const request = () => client.fetch('/api/items',{background:true,onProgress:n=>progress.push(n)});
+    const pending = request();
+    await turn();
+    for (const chunk of ['[','1',']']) {
+        t.mock.timers.tick(18000);
+        body.enqueue(new TextEncoder().encode(chunk));
+        await turn();
+    }
+    body.close();
+    assert.deepEqual(await (await pending).json(), [1]);
+    assert.deepEqual(progress,[0,1,2,3]);
+
+    const stalled = request();
+    await turn();
+    t.mock.timers.tick(30001);
+    await assert.rejects(stalled,{name:'AbortError'});
+    assert.equal(client.state,'ready');
+    const bounded = request();
+    await turn();
+    for (let i=0;i<5;i++) {
+        t.mock.timers.tick(21000);
+        body.enqueue(new Uint8Array([32]));
+        await turn();
+    }
+    t.mock.timers.tick(15001);
+    await assert.rejects(bounded,{name:'AbortError'});
+    client.transport = async()=>json({},401);
+    await request();
+    assert.equal(client.state,'authentication');
+    assert.equal(client.requests.size,0);
+});
+
 test('timeout includes a stalled response body and cancels its stream', async () => {
     let cancelled = false;
     const stream = new ReadableStream({

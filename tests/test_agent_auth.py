@@ -137,6 +137,78 @@ class AgentAuthTests(unittest.TestCase):
         self.assertNotIn("caller", self.client.get("/api/auth/session", headers=self.owner_headers()).json())
         self.assertEqual(self.client.get("/api/tracking/info", headers=self.headers).json()["catalog_id"], self.catalog)
 
+    def test_item_summaries_and_discovery_require_owner_access(self):
+        route = "/api/item-summaries?ids=1"
+        self.assertEqual(self.client.get(route).status_code, 401)
+        owner = {**self.owner_headers(), "Origin": "https://localhost"}
+        items = self.client.get("/api/items", headers=owner)
+        self.assertEqual(items.json(), [])
+        self.assertEqual(items.headers["X-Catalog-Features"], "summary.byType/1")
+        self.assertIn("X-Catalog-Features", items.headers["Access-Control-Expose-Headers"])
+        self.assertEqual(self.client.get(route, headers=owner).json(), [])
+        for schema in (1, 2):
+            if schema == 2:
+                credential = self.document["credentials"][0]
+                self.document["schema_version"] = 2
+                del credential["scopes"], credential["media_types"]
+                credential["permissions"] = {"game": ["read"]}
+                self.save()
+            items = self.client.get("/api/items", headers=self.headers)
+            self.assertEqual(items.status_code, 200)
+            self.assertNotIn("X-Catalog-Features", items.headers)
+            self.assertEqual(self.client.get(route, headers=self.headers).status_code, 403)
+
+    def test_item_summary_batch_is_bounded_and_fixed(self):
+        route = "/api/item-summaries"
+        owner = self.owner_headers()
+        batch = ",".join(str(i) for i in range(1, 101))
+        for query in ("", "ids=", "ids=0", "ids=-1", "ids=1.5", "ids=1,,2", "ids=1,",
+                      "ids=9223372036854775808", "ids=1&ids=2", "ids=1&fields=notes",
+                      f"ids={batch},101"):
+            with self.subTest(query=query):
+                response = self.client.get(f"{route}?{query}", headers=owner)
+                self.assertEqual(response.status_code, 422, response.text)
+        response = self.client.get(f"{route}?ids={batch},100", headers=owner)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), [])
+        self.assertEqual(self.client.post(f"{route}?ids=1", headers=owner).status_code, 405)
+
+    def test_item_summaries_project_only_current_type_facts_in_one_query(self):
+        expected = []
+        for media_type, facts in (("book", {"pages": 312}), ("comic", {"issue_no": "1A"}),
+                                  ("movie", {"runtime": 118}), ("music", {"track_count": 0}),
+                                  ("game", {"platform": "PC"}),
+                                  ("board_game", {"min_players": 2, "max_players": 5})):
+            item = self.items.create(MediaItemCreate(
+                title="Private", media_type=media_type, pages=312, issue_no="1A"))
+            self.items.set_item_metadata(item.id, {
+                "runtime": 118, "track_count": 0, "platform": " PC ", "min_players": 2,
+                "max_players": 5, "developer": "Private", "description": "Hidden",
+            })
+            expected.append({"id": item.id, "media_type": media_type, **facts})
+        for media_type, data, facts in (("movie", {"runtime": "unknown"}, {}),
+                                        ("game", {"platform": "  "}, {}),
+                                        ("music", {}, {}),
+                                        ("board_game", {"min_players": 3}, {"min_players": 3})):
+            item = self.items.create(MediaItemCreate(title="Incomplete", media_type=media_type))
+            self.items.set_item_metadata(item.id, data)
+            expected.append({"id": item.id, "media_type": media_type, **facts})
+        expected.reverse()
+        ids = [row["id"] for row in expected]
+        self.assertEqual(self.items.get_item_summaries(ids, allowed_media_types=["movie"]),
+                         [row for row in expected if row["media_type"] == "movie"])
+        owner = self.owner_headers()
+        statements = []
+        event.listen(self.items.engine, "before_cursor_execute",
+                     lambda conn, cursor, statement, *args: statements.append(statement))
+        query = ",".join(map(str, [*ids, ids[0], 999999]))
+        response = self.client.get(f"/api/item-summaries?ids={query}", headers=owner)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.json(), expected)
+        self.assertEqual(len(statements), 1)
+        self.assertTrue(statements[0].lstrip().startswith("SELECT"))
+
     def test_creator_summary_requires_owner_access(self):
         route = "/api/items/creator-summary"
         self.assertEqual(self.client.get("/api/server-info").json()["creator_summary"], 1)

@@ -1,0 +1,45 @@
+{
+  "customizable": true,
+  "header": {
+    "coverWidth": 88,
+    "fields": [
+      "mediaType",
+      "title",
+      "creator"
+    ]
+  },
+  "sections": [
+    {
+      "id": "tonight",
+      "title": "Ma estére",
+      "fields": [
+        "genre",
+        "rating",
+        "tags",
+        "language"
+      ],
+      "style": "facts"
+    },
+    {
+      "id": "story",
+      "title": "Röviden",
+      "fields": [
+        "plot",
+        "notes"
+      ],
+      "style": "prose"
+    },
+    {
+      "id": "access",
+      "title": "Hol találom?",
+      "fields": [
+        "location",
+        "format",
+        "acquisition_source"
+      ],
+      "style": "rows"
+    },
+    "type",
+    "links"
+  ]
+}

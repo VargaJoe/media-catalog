@@ -33,7 +33,8 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual({row["func"] for row in json.loads(scripts[-1])}, {
                 "load_catalog_session", "choose_catalog", "create_catalog", "open_catalog", "close_catalog",
                 "set_catalog_resume", "save_catalog_page", "save_catalog_preferences", "save_catalog_order", "exit_app",
-                "read_skin_library", "save_skin_library", "export_skin_package",
+                "read_skin_library", "save_skin_library", "read_skin_library_v2", "save_skin_library_v2",
+                "export_skin_package",
                 "load_operation_markers", "save_operation_marker", "load_remembered_login", "store_remembered_login",
                 "forget_remembered_login", "get_catalog_folder", "choose_catalog_folder", "create_named_catalog"})
 

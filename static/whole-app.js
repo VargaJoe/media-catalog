@@ -22,8 +22,8 @@
     const methods = {
         pageToken() { return {revision:this.renderRevision, generation:root.catalogClient.generation}; },
         pageCurrent(token) { return token.revision === this.renderRevision && token.generation === root.catalogClient.generation && root.catalogClient.state === 'ready'; },
-        async readPage(path) {
-            const response = await root.catalogClient.fetch('/api/' + path);
+        async readPage(path, options) {
+            const response = await root.catalogClient.fetch('/api/' + path, options);
             if (!response.ok) throw new Error(`Az adatok nem tölthetők be (HTTP ${response.status}).`);
             return response.json();
         },
@@ -73,9 +73,9 @@
                 if (this.selectedPersonId && people.some(person=>person.id===this.selectedPersonId)) await this.selectPerson(this.selectedPersonId);
             } catch (error) { if (this.pageCurrent(token)) document.getElementById('people-list').innerHTML=message(error.message,'app.loadPeople()'); }
         },
-        async loadPeopleOnly() {
+        async loadPeopleOnly(options) {
             const token=this.pageToken();
-            try { const people=await this.readPage('people'); if(this.pageCurrent(token)) this.people=people; }
+            try { const people=await this.readPage('people',options); if(this.pageCurrent(token)) this.people=people; }
             catch { if(this.pageCurrent(token)) this.people=[]; }
         },
         displayPeople() {

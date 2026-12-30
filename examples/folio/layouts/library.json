@@ -1,0 +1,21 @@
+{
+  "grid": {
+    "gap": 20,
+    "columns": [
+      {"from": 0, "count": 1},
+      {"from": 600, "count": 2},
+      {"from": 930, "count": 3},
+      {"from": 1240, "count": 4},
+      {"from": 1550, "count": 5}
+    ]
+  },
+  "card": {
+    "layout": {
+      "stack": [
+        {"cover": {"width": 208, "fit": "contain", "radius": 4}},
+        {"field": "title", "style": "title", "lines": 2},
+        {"row": [{"field": "location"}, {"field": "format"}], "separator": "dot"}
+      ]
+    }
+  }
+}

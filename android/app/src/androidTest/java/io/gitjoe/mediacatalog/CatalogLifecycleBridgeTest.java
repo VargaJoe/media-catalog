@@ -13,10 +13,8 @@ import java.security.MessageDigest;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.Assert.*;
-import static androidx.test.espresso.Espresso.onView;
 import static androidx.test.espresso.Espresso.onData;
 import static androidx.test.espresso.action.ViewActions.*;
-import static androidx.test.espresso.matcher.ViewMatchers.*;
 import static org.hamcrest.Matchers.*;
 import static androidx.test.espresso.matcher.RootMatchers.isDialog;
 
@@ -123,7 +121,7 @@ public class CatalogLifecycleBridgeTest extends CatalogUiTestSupport {
             assertNotEquals(first.getString("id"), store.state().getJSONArray("history").getJSONObject(index).getString("id"));
         }
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            await(scenario, "!!window.catalogLifecycle && !document.getElementById('connection-submit').disabled");
+            await(scenario, "!!window.catalogLifecycle && !!document.querySelector('#catalog-open:enabled')?.offsetWidth");
             evaluate(scenario, "document.getElementById('catalog-open').click()");
             awaitNativeDialog("Katalógus megnyitása");
             onData(allOf(instanceOf(String.class), startsWith(name + " · "))).inRoot(isDialog()).perform(click());
@@ -141,10 +139,11 @@ public class CatalogLifecycleBridgeTest extends CatalogUiTestSupport {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             await(scenario, "!!window.catalogLifecycle && !document.getElementById('connection-submit').disabled");
             assertEquals("false", evaluate(scenario, "window.catalogClient.state==='ready'"));
+            await(scenario, "!!document.querySelector('#catalog-new:enabled')?.offsetWidth");
             evaluate(scenario, "document.getElementById('catalog-new').click()");
-            awaitNativeDialog("Új helyi katalógus");
-            onView(withClassName(endsWith("EditText"))).inRoot(isDialog()).perform(replaceText("Android beta catalog"));
-            onView(withText("Létrehozás")).inRoot(isDialog()).perform(click());
+            await(scenario, "!!document.querySelector('#catalog-name:enabled')?.offsetWidth");
+            evaluate(scenario, "document.getElementById('catalog-name').value='Android beta catalog';" +
+                "document.getElementById('catalog-create-submit').click()");
             await(scenario, "window.catalogClient.state==='ready' && !!window.app && !document.getElementById('catalog-new').disabled");
             JSONObject session = (JSONObject) async(scenario, "return await catalogLifecycle.bridge.load_catalog_session();");
             assertEquals("local", session.getJSONObject("active").getString("mode"));
@@ -154,6 +153,22 @@ public class CatalogLifecycleBridgeTest extends CatalogUiTestSupport {
             int views = ((Number)async(scenario,
                 "let count=0;for(const skin of ['dense-v1','comfortable-v1','detailed-v1','timeline-v1']){document.getElementById('layout-selector').value=skin;document.getElementById('layout-selector').dispatchEvent(new Event('change'));for(const page of ['home','library','people','import','settings']){await app.render(page);if(document.body.dataset.catalogPage!==page)throw Error('Page '+page);count++;}}return count;")).intValue();
             assertEquals(20, views);
+            // Exercise a community package in the installed WebView with an isolated sample catalog.
+            assertEquals(true, async(scenario,
+                "const id='vmcs-android-test',source=SkinPresets[0],library=layoutManager.library;" +
+                "const font={family:'sans',weight:400,size:16};" +
+                "const files=SkinFormat.files({...source,manifest:{...source.manifest,id,format:2," +
+                "requires:['card.flow/1','quick.sections/1'],optional:[]}," +
+                "appearance:{palette:'system',card:{surface:'surface',opacity:95,border:'border',radius:8,padding:12}," +
+                "text:{title:font,body:font,eyebrow:font},customizable:['card.opacity']}," +
+                "library:{grid:{columns:[{from:0,count:1}],gap:12},card:{layout:{field:'title'}}}});" +
+                "const file=new File([SkinArchive.write(files)],'sample.vmcs');" +
+                "await library.install(await library.inspect(file),{'card.opacity':91});" +
+                "try {layoutManager.loadLayout(id);await app.render('library');" +
+                "const restored=new SkinLibrary();await restored.restore();" +
+                "return restored.selected===id && restored.display(id)['card.opacity']===91 && " +
+                "document.querySelectorAll('#books-list .flow-card').length===6;" +
+                "}finally{await library.remove(id);layoutManager.loadLayout('timeline-v1');}"));
             File folder = new CatalogDocuments(context).resolve(id);
             File database = new File(folder, "library.db");
             byte[] before = hash(database); long modified = database.lastModified();
@@ -164,7 +179,7 @@ public class CatalogLifecycleBridgeTest extends CatalogUiTestSupport {
             assertArrayEquals(before, hash(database)); assertEquals(modified, database.lastModified()); assertEquals(files, folder.list().length);
             JSONObject imported = (JSONObject)async(scenario, "await app.startImport();if(app.clz.error)throw Error(app.clz.error);return app.clz.result;");
             assertEquals(1, imported.getInt("imported_count"));
-            async(scenario, "const items=await(await catalogClient.fetch('/api/items')).json();const item=items.find(x=>x.title==='Android portable import');if(!item||!JSON.parse(item.covers).length)throw Error('Imported cover missing');const path=JSON.parse(item.covers)[0];const image=await catalogClient.fetch('/media/'+path);if(!image.ok||(await image.arrayBuffer()).byteLength<30)throw Error('Imported cover bytes missing');const origins=await(await catalogClient.fetch('/api/items/'+item.id+'/origins')).json();if(origins.length!==1)throw Error('Import origin missing');app.cancelImportPreview();app.chooseImportFile(__portableFiles[0]);app.chooseImportCovers([__portableFiles[1]]);await app.startImportPreview();if(app.clz.error||app.clz.preview.new_count!==0||app.clz.preview.skipped_count!==1)throw Error('Repeat identity lost');app.cancelImportPreview();return true;");
+            async(scenario, "const items=await(await catalogClient.fetch('/api/items')).json();const item=items.find(x=>x.title==='Android portable import');if(!item||!JSON.parse(item.covers).length)throw Error('Imported cover missing');const path=JSON.parse(item.covers)[0];const image=await catalogClient.fetch('/media/'+path);if(!image.ok||(await image.arrayBuffer()).byteLength<30)throw Error('Imported cover bytes missing');const origins=await(await catalogClient.fetch('/api/items/'+item.id+'/origins')).json();if(origins.length!==1)throw Error('Import origin missing');await app.cancelImportPreview();app.chooseImportFile(__portableFiles[0]);app.chooseImportCovers([__portableFiles[1]]);await app.startImportPreview();if(app.clz.error||app.clz.preview.new_count!==0||app.clz.preview.skipped_count!==1)throw Error('Repeat identity lost');await app.cancelImportPreview();return true;");
             async(scenario, "await catalogLifecycle.bridge.set_catalog_resume(true);await catalogLifecycle.bridge.save_catalog_page('people');return true;");
             assertTrue(new CatalogStore(context).state().getBoolean("resume_on_start"));
             async(scenario, "await catalogLifecycle.bridge.close_catalog();return true;");

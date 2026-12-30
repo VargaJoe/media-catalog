@@ -206,6 +206,7 @@ def install_owner_auth(app: FastAPI, auth: OwnerAuth, *, agent_auth: AgentAuth |
     app.add_middleware(CORSMiddleware, allow_origins=auth.origins,
                        allow_origin_regex=NATIVE_ORIGIN_RE, allow_credentials=False,
                        allow_methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+                       expose_headers=["X-Catalog-Features"],
                        allow_headers=["Authorization", "Content-Type", "Idempotency-Key"])
 
     @app.get("/api/server-info")

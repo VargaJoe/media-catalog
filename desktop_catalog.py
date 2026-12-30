@@ -249,14 +249,17 @@ def _skin_package(name, encoded):
     return content
 
 
-def _validate_skin_library(value):
+def _validate_skin_library(value, version=1):
     if not isinstance(value, str) or len(value) > _SKIN_LIBRARY_LIMIT or not value.isascii():
         raise ValueError("Invalid skin library")
     try:
         library = json.loads(value, object_pairs_hook=_unique_json_object)
     except (ValueError, RecursionError) as error:
         raise ValueError("Invalid skin library") from error
-    if not isinstance(library, dict) or set(library) != {"packages", "preferences"}:
+    keys = {"packages", "preferences"}
+    if version == 2:
+        keys.update(("version", "display", "selected"))
+    if not isinstance(library, dict) or set(library) != keys:
         raise ValueError("Invalid skin library")
     packages, settings = library["packages"], library["preferences"]
     if (not isinstance(packages, dict) or len(packages) > _SKIN_PACKAGE_COUNT
@@ -271,6 +274,23 @@ def _validate_skin_library(value):
             if (not isinstance(fields, list) or len(fields) > 256
                     or any(not isinstance(key, str) or not _SKIN_FIELD.fullmatch(key) for key in fields)):
                 raise ValueError("Invalid skin fields")
+    if version == 2:
+        selected, display = library["selected"], library["display"]
+        if (type(library["version"]) is not int or library["version"] != 2
+                or not isinstance(selected, str) or (selected and selected not in packages)
+                or not isinstance(display, dict) or not display.keys() <= packages.keys()
+                or not settings.keys() <= packages.keys()):
+            raise ValueError("Invalid skin profile")
+        # Author-specific bounds and control availability are checked by the shared compiler/client.
+        for options in display.values():
+            if not isinstance(options, dict) or not options.keys() <= {"card.opacity", "cover.width", "rating.visible"}:
+                raise ValueError("Invalid display controls")
+            for key, low, high in (("card.opacity", 88, 100), ("cover.width", 64, 240)):
+                if key in options and (type(options[key]) is not int or not low <= options[key] <= high):
+                    raise ValueError("Invalid display dimensions")
+            if "rating.visible" in options and type(options["rating.visible"]) is not bool:
+                raise ValueError("Invalid rating visibility")
+    return packages.keys()
 
 
 def _atomic_write(path: Path, content: bytes) -> None:
@@ -443,8 +463,8 @@ class DesktopCatalog:
         root = profile_dir or Path(os.environ.get("MEDIA_CATALOG_PROFILE_DIR") or
                                    str(Path(os.environ.get("LOCALAPPDATA", Path.home())) / "MediaCatalog"))
         self._session = CatalogSession(root / "catalog-session.json")
-        self._skin_library_path = root / "skin-library.json"
-        self._skin_library_version = None
+        self._skin_paths = {1: root / "skin-library.json", 2: root / "skin-library-v2.json"}
+        self._skin_versions = {1: None, 2: None}
         self._operations_path = root / "catalog-operations.json"
         self._order_folder = root / "catalog-orders"
         self._catalog_folder_path = root / "catalog-folder.json"
@@ -694,33 +714,53 @@ class DesktopCatalog:
         with self._lock:
             self._session.update(preferences=preferences(value))
 
-    def _skin_library_snapshot(self):
+    def _skin_library_snapshot(self, version):
         try:
-            with self._skin_library_path.open("rb") as source:
+            with self._skin_paths[version].open("rb") as source:
                 content = source.read(_SKIN_LIBRARY_LIMIT + 1)
         except FileNotFoundError:
             return b"", None
         return content, hashlib.sha256(content).digest()
 
-    def read_skin_library(self):
-        with self._lock, _operation_storage_lock(self._skin_library_path):
-            content, version = self._skin_library_snapshot()
+    def _read_library(self, version):
+        with self._lock, _operation_storage_lock(self._skin_paths[1]):
+            content, digest = self._skin_library_snapshot(version)
             value = content.decode("ascii")
-            if version is not None:
-                _validate_skin_library(value)
-            self._skin_library_version = version
+            if digest is not None:
+                _validate_skin_library(value, version)
+            self._skin_versions[version] = digest
             return value
 
-    def save_skin_library(self, value):
-        with self._lock, _operation_storage_lock(self._skin_library_path):
-            _validate_skin_library(value)
-            # A second window can update the same profile from a different WebView origin.
-            if self._skin_library_snapshot()[1] != self._skin_library_version:
+    def _save_library(self, value, version):
+        # Share the v1 lock across both files so competing windows cannot overspend the combined quota.
+        with self._lock, _operation_storage_lock(self._skin_paths[1]):
+            ids = _validate_skin_library(value, version)
+            other = 2 if version == 1 else 1
+            sibling, digest = self._skin_library_snapshot(other)
+            if (digest != self._skin_versions[other]
+                    or self._skin_library_snapshot(version)[1] != self._skin_versions[version]):
                 raise ValueError("A skintár másik ablakban változott. Indítsd újra az alkalmazást.")
+            if digest is not None:
+                existing = _validate_skin_library(sibling.decode("ascii"), other)
+                if (ids & existing or len(ids) + len(existing) > _SKIN_PACKAGE_COUNT
+                        or len(value) + len(sibling) > _SKIN_LIBRARY_LIMIT):
+                    raise ValueError("Invalid combined skin library")
             content = value.encode("ascii")
-            _atomic_write(self._skin_library_path, content)
-            self._skin_library_version = hashlib.sha256(content).digest()
+            _atomic_write(self._skin_paths[version], content)
+            self._skin_versions[version] = hashlib.sha256(content).digest()
             return True
+
+    def read_skin_library(self):
+        return self._read_library(1)
+
+    def save_skin_library(self, value):
+        return self._save_library(value, 1)
+
+    def read_skin_library_v2(self):
+        return self._read_library(2)
+
+    def save_skin_library_v2(self, value):
+        return self._save_library(value, 2)
 
     def export_skin_package(self, name, base64):
         import webview

@@ -4,7 +4,7 @@
     const MiB = 1024 * 1024;
     const limit = 2 * MiB;
     const paths = new Set([
-        'manifest.json', 'theme.css', 'layouts/library.json', 'layouts/quickview.json',
+        'manifest.json', 'appearance.json', 'theme.css', 'layouts/library.json', 'layouts/quickview.json',
         'layouts/details.json', 'preview.png', 'assets/background.png', 'layouts/', 'assets/'
     ]);
     const local = 0x04034b50, central = 0x02014b50, end = 0x06054b50;

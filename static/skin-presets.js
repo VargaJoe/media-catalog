@@ -61,7 +61,7 @@
             quickview:{customizable:true,sections:[...regular,catalog]}
         },
         {
-            manifest:{...common,id:'timeline-v1',name:'Gyűjtemény',description:'Világos kártyák sötét háttéren, elöl a saját példány adataival.'},
+            manifest:{...common,id:'timeline-v1',name:'Alkony',description:'Világos kártyák sötét háttéren, elöl a saját példány adataival.'},
             library:{template:'collection',card}, details:{template:'cards'}, theme:collection,
             quickview:{customizable:true,sections:[personal,catalog,compact,notes,'links']}
         }

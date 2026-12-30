@@ -264,7 +264,7 @@
     function update(value) {
         init(); Object.assign(state, value);
         const display = state.session?.preferences;
-        if (display?.layout && manager()?.getAvailableLayouts()[display.layout] && manager().getCurrentLayout() !== display.layout) {
+        if (!manager()?.library?.selected && display?.layout && manager()?.getAvailableLayouts()[display.layout] && manager().getCurrentLayout() !== display.layout) {
             manager().loadLayout(display.layout); manager().updateLayoutDropdown();
         }
         render();

@@ -16,7 +16,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     await fs.access(executable);
     // The local preview must contain this revision's actual shared assets.
     for (const name of ['game-library.js', 'game-library.css', 'app.js', 'catalog-client.js',
-        'skin-format.js', 'skin-settings.js', 'skin-library.js', 'skin-archive.js', 'quick-view.js']) {
+        'skin-flow.js', 'skin-flow.css', 'skin-inspector.js', 'skin-format.js', 'skin-settings.js', 'skin-library.js', 'skin-archive.js', 'quick-view.js']) {
         const bundled = await fs.readFile(path.join(path.dirname(executable), '_internal/client-ui/static', name));
         const source = await fs.readFile(path.join(root, 'static', name));
         assert.equal(createHash('sha256').update(bundled).digest('hex'), createHash('sha256').update(source).digest('hex'));
@@ -158,6 +158,29 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
         await library();await open(base.id);
         await page.screenshot({path:path.join(evidence,'native-restarted-game.png'),fullPage:true});
         results.push('native process restart preserves ownerships, DLC link and source identities');
+        await library();
+        await page.click('#catalog-menu-toggle');
+        await page.click('#catalog-drawer a[data-page=settings]');
+        await page.click('#settings-category-appearance');
+        const {pulsarNext} = require('../scripts/build_skins.cjs');
+        const v2 = require('../static/skin-archive.js').write(readFolder(pulsarNext));
+        await page.locator('#skin-file').setInputFiles({
+            name:'pulsar.vmcs',mimeType:'application/octet-stream',buffer:Buffer.from(v2)
+        });
+        await page.click('#skin-apply');
+        await page.waitForFunction(()=>document.body.dataset.skin === 'vmcs-pulsar-next');
+        await page.locator('#skin-personal [data-control="rating.visible"]').uncheck();
+        await page.click('#skin-personal [data-save]');
+        await page.waitForFunction(()=>layoutManager.library.display('vmcs-pulsar-next')['rating.visible'] === false);
+        await exit();
+        await launch();
+        await page.waitForFunction(()=>window.catalogClient?.state==='ready' && window.app);
+        await page.waitForFunction(()=>document.body.dataset.skin === 'vmcs-pulsar-next');
+        assert.equal(await page.evaluate(()=>layoutManager.library.display('vmcs-pulsar-next')['rating.visible']),false);
+        assert.equal(await page.evaluate(async ()=>(await pywebview.api.load_catalog_session()).preferences.layout),'vmcs-amber');
+        await library();
+        await page.locator('#books-list .flow-card').first().waitFor();
+        results.push('VMCS v2 selection and controls survive restart while the previous v1 choice stays available');
         assert.deepEqual(errors,[]);
         await fs.writeFile(path.join(evidence,'results.json'),JSON.stringify({passed:true,actual_native_runtime:true,
             owner_data_accessed:false,results,page_errors:errors},null,2));

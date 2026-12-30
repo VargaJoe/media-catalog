@@ -1,0 +1,17 @@
+{
+  "format": 2,
+  "id": "vmcs-pulsar-next",
+  "name": "Pulzár II",
+  "version": "2.0.0",
+  "author": "Cody",
+  "description": "Éjszakai polc nagy borítókkal, értékeléssel és választható gyorsnézettel.",
+  "requires": [
+    "card.flow/1",
+    "background.shelf/1",
+    "quick.sections/1"
+  ],
+  "optional": [
+    "summary.byType/1",
+    "sheet.style/1"
+  ]
+}

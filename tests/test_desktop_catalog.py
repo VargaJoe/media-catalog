@@ -140,6 +140,39 @@ class SkinLibraryTests(unittest.TestCase):
             self.bridge.save_skin_library(self.payload)
         self.assertEqual(self.bridge.read_skin_library(), empty)
 
+    def test_v2_profile_isolated_atomic_and_separate_from_v1(self):
+        data = {"version": 2, "packages": {"vmcs-next": "QQ=="}, "preferences": {"vmcs-next": self.options},
+                "display": {"vmcs-next": {"card.opacity": 92, "rating.visible": False, "cover.width": 120}},
+                "selected": "vmcs-next"}
+        self.assertEqual(self.bridge.read_skin_library_v2(), "")
+        self.bridge.save_skin_library(self.payload)
+        other = DesktopCatalog("http://127.0.0.1:45222", self.profile)
+        self.assertEqual(other.read_skin_library(), self.payload)
+        saved = json.dumps(data)
+        self.bridge.save_skin_library_v2(saved)
+        self.assertEqual((self.profile / "skin-library-v2.json").read_text(), saved)
+        self.assertEqual(self.bridge.read_skin_library(), self.payload)
+        isolated = DesktopCatalog("http://127.0.0.1:45222", self.profile / "another")
+        self.assertEqual(isolated.read_skin_library_v2(), "")
+        with self.assertRaises(ValueError):
+            other.save_skin_library(self.payload)
+        self.assertEqual(other.read_skin_library_v2(), saved)
+        with patch("desktop_catalog.os.replace", side_effect=OSError()), self.assertRaises(OSError):
+            other.save_skin_library_v2(json.dumps({**data, "selected": ""}))
+        for invalid in [{"version": 1}, {"selected": "vmcs-missing"}, {"preferences": {"dense-v1": self.options}},
+                        {"display": {"vmcs-next": {"rating.visible": 1}}},
+                        {"display": {"vmcs-next": {"cover.width": 241}}},
+                        {"display": {"vmcs-next": {"card.opacity": 87}}},
+                        {"display": {"vmcs-next": {"unknown": 1}}},
+                        {"packages": {"vmcs-next": "QQ==", "vmcs-example": "QQ=="}},
+                        {"packages": {"vmcs-next": "QQ==", **{f"vmcs-key{i}": "QQ==" for i in range(23)}}}]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                other.save_skin_library_v2(json.dumps({**data, **invalid}))
+        with self.assertRaises(ValueError):
+            other.save_skin_library_v2(saved.ljust(4 * 1024 * 1024))
+        self.assertEqual(other.read_skin_library_v2(), saved)
+        self.assertEqual(other.read_skin_library(), self.payload)
+
     def test_display_preferences_accept_only_builtins_and_community_ids(self):
         longest = "vmcs-" + "a" * 48
         for layout in ("dense-v1", "comfortable-v1", "detailed-v1", "timeline-v1", "vmcs-a0-", longest):

@@ -73,7 +73,7 @@ def check_name(name: str) -> None:
     if path.is_absolute() or ".." in path.parts or any(":" in part for part in path.parts):
         raise ValueError(f"Unsafe package member: {name}")
     forbidden = set(POLICY["forbiddenComponents"])
-    if any(part.casefold() in forbidden or part.casefold().endswith((".db", ".mcbackup"))
+    if any(part.casefold() in forbidden or part.casefold().endswith((".db", ".mcbackup", ".p12", ".pfx", ".jks", ".keystore", ".dpapi", ".key"))
            or part.casefold().startswith(".env.") for part in path.parts):
         raise ValueError(f"Forbidden package member: {name}")
 
@@ -259,7 +259,42 @@ def prepare(target: str, output: Path, allow_dirty: bool, tools: list[str]) -> d
     return result
 
 
-def finalize(artifact: Path, manifest_path: Path, certificate: str | None) -> dict:
+def verify_android_signers(artifact: Path, jar: Path | None) -> dict:
+    """Check the actual APK on both sides of the Android 9 rotation boundary."""
+    if not jar or not jar.is_file():
+        raise ValueError("Android SDK apksigner is required")
+
+    def run(*args: str) -> str:
+        return subprocess.run(["java", "-jar", str(jar), *args], check=True,
+                              capture_output=True, encoding="utf-8", errors="replace").stdout
+
+    previous = POLICY["androidPreviousCertificateSha256"]
+    current = POLICY["androidCertificateSha256"]
+    rotation = POLICY["androidRotationMinSdk"]
+    if previous == current or rotation != 28:
+        raise ValueError("Invalid Android signing policy")
+    # Check Android 9 separately so a later rotation cannot mask a missed boundary.
+    ranges = [(24, rotation - 1, previous), (rotation, rotation, current), (rotation + 1, 36, current)]
+    for low, high, signer in ranges:
+        output = run("verify", "--print-certs", "--min-sdk-version", str(low),
+                     "--max-sdk-version", str(high), str(artifact))
+        actual = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})$", output, re.M)
+        if actual != [signer]:
+            raise ValueError(f"Unexpected Android signer for API {low}-{high}")
+
+    lineage = run("lineage", "--in", str(artifact), "--print-certs")
+    chain = re.findall(r"^Signer #\d+ in lineage certificate SHA-256 digest: ([0-9a-f]{64})$", lineage, re.M)
+    permissions = re.findall(r"^Has (.+?) capability *: (true|false)$", lineage.split("Signer #2")[0], re.M)
+    if chain != [previous, current] or dict(permissions) != {
+        "installed data": "true", "shared UID": "false", "permission": "true",
+        "rollback": "false", "auth": "false",
+    }:
+        raise ValueError("Unexpected Android signing lineage or capabilities")
+    return {"androidCertificateSha256": current, "androidPreviousCertificateSha256": previous,
+            "androidRotationMinSdk": rotation}
+
+
+def finalize(artifact: Path, manifest_path: Path, apksigner_jar: Path | None) -> dict:
     artifact = safe_output(artifact)
     manifest = json.loads(manifest_path.read_text())
     # Detect a source edit during the build, including changes to tracked files.
@@ -315,11 +350,11 @@ def finalize(artifact: Path, manifest_path: Path, certificate: str | None) -> di
             for name, expected in runtime['nativeLibraries'].items():
                 if hashlib.sha256(archive.read(name)).hexdigest() != expected:
                     raise ValueError(f'APK Python native runtime differs from pinned target: {name}')
+    signing = {"androidCertificateSha256": None}
     if artifact.suffix == ".apk":
-        if certificate != POLICY["androidCertificateSha256"]:
-            raise ValueError("Android signer differs from preserved beta identity")
+        signing = verify_android_signers(artifact, apksigner_jar)
     result = {**manifest, "artifact": {"filename": artifact.name, "bytes": artifact.stat().st_size, "sha256": digest(artifact)},
-              "packageInventory": inventory, "androidCertificateSha256": certificate}
+              "packageInventory": inventory, **signing}
     write_json(artifact.with_suffix(artifact.suffix + ".manifest.json"), result)
     artifact.with_suffix(artifact.suffix + ".sha256").write_text(f"{digest(artifact)}  {artifact.name}\n", encoding="ascii")
     return result
@@ -339,7 +374,7 @@ def main() -> None:
     child = commands.add_parser("finalize")
     child.add_argument("--artifact", type=Path, required=True)
     child.add_argument("--manifest", type=Path, required=True)
-    child.add_argument("--certificate")
+    child.add_argument("--apksigner-jar", type=Path)
     args = parser.parse_args()
     if args.command == "version":
         print(version())
@@ -348,7 +383,7 @@ def main() -> None:
     elif args.command == "prepare":
         prepare(args.target, args.output, args.allow_dirty, args.tool)
     else:
-        result = finalize(args.artifact, args.manifest, args.certificate)
+        result = finalize(args.artifact, args.manifest, args.apksigner_jar)
         print(json.dumps(result["artifact"]))
 
 

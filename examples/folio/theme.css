@@ -1,0 +1,20 @@
+:root {
+  --catalog-bg: #ede8d9;
+  --catalog-surface: #fffdf6;
+  --catalog-text: #1b322d;
+  --catalog-muted: #545d52;
+  --catalog-soft: #e5ecdf;
+  --catalog-primary: #235b4c;
+  --catalog-on-primary: #ffffff;
+  --catalog-border: #b7b6a4;
+}
+[data-theme="dark"] {
+  --catalog-bg: #0e201f;
+  --catalog-surface: #183330;
+  --catalog-text: #fff9e9;
+  --catalog-muted: #c3d2c7;
+  --catalog-soft: #28443e;
+  --catalog-primary: #eac691;
+  --catalog-on-primary: #102723;
+  --catalog-border: #67817a;
+}

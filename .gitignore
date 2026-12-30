@@ -1,3 +1,6 @@
+# Local conversation attachments
+/.codex-attachments/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
@@ -101,6 +104,9 @@ celerybeat.pid
 !.env.example
 *.jks
 *.keystore
+*.dpapi
+*.pfx
+*.idsig
 *.p12
 *.pfx
 *.pem

@@ -150,7 +150,7 @@
             session = value;
             const display = value.preferences;
             if (display) {
-                if (!layoutManager.getAvailableLayouts()[display.layout]) display.layout = 'dense-v1';
+                if (!layoutManager.getAvailableLayouts()[display.layout] || layoutManager.getAvailableLayouts()[display.layout].format === 2) display.layout = 'dense-v1';
                 localStorage.setItem('libraryLayout', display.layout);
                 localStorage.setItem('catalogAppearance', display.appearance);
                 $('appearance-selector').value = display.appearance;
@@ -321,7 +321,9 @@
         document.addEventListener('visibilitychange', resume);
         const saveDisplay = () => {
             if (!session) return;
-            const value = { layout: layoutManager.getCurrentLayout(), appearance: $('appearance-selector').value };
+            const layout = layoutManager.active?.format === 2
+                ? localStorage.getItem('libraryLayout') || 'dense-v1' : layoutManager.getCurrentLayout();
+            const value = { layout, appearance: $('appearance-selector').value };
             session.preferences = value;
             const revision = ++preferenceRevision;
             preferenceSaves = preferenceSaves.then(async () => {

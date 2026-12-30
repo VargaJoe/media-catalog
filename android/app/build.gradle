@@ -26,16 +26,16 @@ android {
         }
     }
     buildTypes {
-        beta {
-            initWith debug
-            // Preserve the existing local beta signer; this is not store signing.
-            debuggable false
-            signingConfig signingConfigs.debug
-            matchingFallbacks = ['debug']
-        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+        beta {
+            initWith release
+            debuggable false
+            // The packaging step signs and verifies the aligned APK outside Gradle.
+            signingConfig null
+            matchingFallbacks = ['release']
         }
     }
     if (project.hasProperty('betaAssetsDirectory')) {
