@@ -189,6 +189,17 @@ const bookXml = rows => '<bookinfo><booklist>' + rows.map(row => `<book><index>$
                 assert.equal(await page.locator('#library-sidebar').isVisible(), false);
                 await settle(); const menu = await rect('#catalog-drawer');
                 if (mobile) {
+                    const links = await page.locator('#catalog-menu .nav-link').evaluateAll(nodes =>
+                        nodes.map(node => {
+                            const { y, width, height } = node.getBoundingClientRect();
+                            return { y, width, height, menuWidth: node.closest('nav').clientWidth };
+                        }));
+                    assert.ok(links.length > 1);
+                    for (const [index, link] of links.entries()) {
+                        assert.ok(link.width >= link.menuWidth - 1, 'Each mobile navigation link should fill its row');
+                        assert.ok(link.height >= 44, 'Mobile navigation targets must be at least 44px tall');
+                        if (index) assert.ok(link.y >= links[index - 1].y + links[index - 1].height);
+                    }
                     assert.ok(menu.width < width - 20);
                     assert.equal((await rect('#catalog-main')).width, closed.width);
                     assert.equal(await page.locator('.library-content').evaluate(el => el.inert), true);

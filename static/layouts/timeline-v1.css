@@ -1073,28 +1073,6 @@ body[data-layout="timeline-v1"] .import-header-banner {
     padding: 0.35rem;
   }
 
-  body[data-layout="timeline-v1"] .nav-menu {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.25rem;
-    width: 100%;
-    min-width: 0;
-  }
-
-  body[data-layout="timeline-v1"] .nav-link {
-    display: block;
-    min-width: 0;
-    min-height: 44px;
-    padding: 0.65rem 0.1rem;
-    text-align: center;
-    font-size: clamp(0.72rem, 2.8vw, 0.9rem);
-    line-height: 1.2;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
   body[data-layout="timeline-v1"] .library-header-banner,
   body[data-layout="timeline-v1"] .people-header-banner,
   body[data-layout="timeline-v1"] .import-header-banner {

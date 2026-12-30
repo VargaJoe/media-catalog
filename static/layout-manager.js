@@ -35,7 +35,7 @@ class LayoutManager {
         const link = document.createElement('link');
         link.id = 'layout-stylesheet';
         link.rel = 'stylesheet';
-        link.href = '/layouts/' + layout.file + '?v=vmcs1';
+        link.href = '/layouts/' + layout.file + '?v=vmcs2-menu';
         if (oldLink) oldLink.replaceWith(link);
         else document.head.appendChild(link);
         this.currentLayout = id;
