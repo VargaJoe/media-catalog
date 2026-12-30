@@ -22,10 +22,51 @@ class BetaPackageTests(unittest.TestCase):
 
     def test_forbidden_private_and_rejected_members(self):
         for name in ['MediaCatalog/.env', 'assets/library.db', 'assets/0library.db', '../escape', 'C:/escape',
-                     'assets/media/private.png', 'static/local-runtime/python.whl', 'assets/.env.local', 'backup.mcbackup']:
+                     'assets/media/private.png', 'static/local-runtime/python.whl', 'assets/.env.local', 'backup.mcbackup',
+                     'assets/signing.dpapi', 'assets/store.P12', 'keys/store.pfx', 'assets/android.keystore',
+                     'assets/profile.jks', 'assets/private.key']:
             with self.subTest(name=name), self.assertRaises(ValueError):
                 beta.check_name(name)
         beta.check_name('MediaCatalog/_internal/client-ui/static/catalog-identity.js')
+
+    def test_android_signing_requires_sdk_and_distinct_identities(self):
+        with self.assertRaisesRegex(ValueError, 'apksigner'):
+            beta.verify_android_signers(Path('candidate.apk'), None)
+        with patch.dict(beta.POLICY, androidCertificateSha256=beta.POLICY['androidPreviousCertificateSha256']):
+            with self.assertRaisesRegex(ValueError, 'policy'):
+                beta.verify_android_signers(Path('candidate.apk'), Path(__file__))
+
+    def test_android_signing_checks_both_api_ranges_and_lineage(self):
+        previous = beta.POLICY['androidPreviousCertificateSha256']
+        current = beta.POLICY['androidCertificateSha256']
+        old = f'Signer #1 certificate SHA-256 digest: {previous}\n'
+        new = f'Signer #1 certificate SHA-256 digest: {current}\n'
+        proof = (f'Signer #1 in lineage certificate SHA-256 digest: {previous}\n'
+                 'Has installed data capability: true\nHas shared UID capability    : false\n'
+                 'Has permission capability    : true\nHas rollback capability      : false\n'
+                 'Has auth capability          : false\n'
+                 f'Signer #2 in lineage certificate SHA-256 digest: {current}\n')
+
+        def verify(*reports):
+            results = [beta.subprocess.CompletedProcess([], 0, stdout=report) for report in reports]
+            with patch.object(beta.subprocess, 'run', side_effect=[results[0], results[1], results[1], results[2]]) as run:
+                result = beta.verify_android_signers(Path('candidate.apk'), Path(__file__))
+                for call, low, high in zip(run.call_args_list, ('24', '28', '29'), ('27', '28', '36')):
+                    self.assertEqual(call.args[0][-5:], ['--min-sdk-version', low, '--max-sdk-version', high, 'candidate.apk'])
+                    self.assertTrue(call.kwargs['check'])
+                return result
+
+        self.assertEqual(verify(old, new, proof), {
+            'androidCertificateSha256': current, 'androidPreviousCertificateSha256': previous,
+            'androidRotationMinSdk': 28,
+        })
+        for reports in [(old, old, proof), (new, new, proof), (old, new + old, proof),
+                        (old, new, ''), (old, new, proof.replace(previous, current)),
+                        (old, new, proof.replace('permission capability    : true', 'permission capability    : false')),
+                        (old, new, proof.replace('rollback capability      : false', 'rollback capability      : true')),
+                        (old, new, proof.replace('true', 'false'))]:
+            with self.subTest(reports=reports), self.assertRaises(ValueError):
+                verify(*reports)
 
     def test_clean_candidate_required(self):
         with patch.object(beta, 'git', return_value=' M VERSION'):

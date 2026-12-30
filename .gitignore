@@ -101,6 +101,9 @@ celerybeat.pid
 !.env.example
 *.jks
 *.keystore
+*.dpapi
+*.pfx
+*.idsig
 *.p12
 *.pfx
 *.pem

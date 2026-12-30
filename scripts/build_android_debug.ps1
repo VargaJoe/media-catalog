@@ -1,5 +1,8 @@
+#Requires -Version 7.0
 [CmdletBinding()]
-param([string]$JavaHome, [string]$SdkRoot, [string]$Python = '.build/beta-windows-venv/Scripts/python.exe', [switch]$AllowDirty, [string]$OutputRoot)
+param([string]$JavaHome, [string]$SdkRoot, [string]$Python = '.build/beta-windows-venv/Scripts/python.exe', [switch]$AllowDirty, [string]$OutputRoot,
+      [string]$SigningDirectory = "$env:USERPROFILE/.codex/signing/media-catalog",
+      [string]$PreviousKeyStore = "$env:USERPROFILE/.android/debug.keystore")
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 function Test-JavaHome([string]$Candidate) {
@@ -15,10 +18,48 @@ $SelectedJava = @($JavaHome, $env:JAVA_HOME, (Join-Path $RepoRoot '.build/toolch
 if (-not $SelectedJava) { throw 'JDK21+ required; pass -JavaHome.' }
 $SelectedSdk = @($SdkRoot, $env:ANDROID_SDK_ROOT, $env:ANDROID_HOME, "$env:LOCALAPPDATA/Android/Sdk") | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'platforms/android-36')) } | Select-Object -First 1
 if (-not $SelectedSdk) { throw 'Android SDK platform36 required; pass -SdkRoot.' }
-$ApkSigner = Get-ChildItem -LiteralPath (Join-Path $SelectedSdk 'build-tools') -Directory | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'apksigner.bat' } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+$ApkSigner = Get-ChildItem -LiteralPath (Join-Path $SelectedSdk 'build-tools') -Directory | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'lib/apksigner.jar' } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 if (-not $ApkSigner) { throw 'Android SDK apksigner is required.' }
-# Refuse before Gradle can silently create a replacement debug identity.
-if (-not (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.android/debug.keystore'))) { throw 'Existing Android debug identity is missing. Restore the approved original keystore; do not generate or replace it.' }
+$Policy = Get-Content -LiteralPath (Join-Path $RepoRoot 'packaging/beta-policy.json') -Raw | ConvertFrom-Json
+$CurrentStore = Join-Path $SigningDirectory 'media-catalog.p12'
+$Lineage = Join-Path $SigningDirectory 'media-catalog.lineage'
+$Passwords = @{
+    CATALOG_PREVIOUS = Join-Path $SigningDirectory 'previous.dpapi'
+    CATALOG_CURRENT = Join-Path $SigningDirectory 'signing.dpapi'
+}
+foreach ($File in @($PreviousKeyStore, $CurrentStore, $Lineage) + @($Passwords.Values)) {
+    if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { throw 'Incomplete Android signing profile. See docs/beta-packaging.md.' }
+}
+if ((Get-FileHash -LiteralPath $Lineage).Hash -ne $Policy.androidLineageSha256) { throw 'Unexpected Android signing lineage.' }
+
+function New-SignedApk([string]$Unsigned, [string]$OutputPath) {
+    # Give only the short-lived signer process access to the passwords.
+    $Start = [Diagnostics.ProcessStartInfo]::new()
+    $Start.FileName = Join-Path $SelectedJava 'bin/java.exe'
+    $Start.UseShellExecute = $false
+    $Start.WorkingDirectory = $RepoRoot
+    foreach ($Arg in @(
+        '-jar', $ApkSigner, 'sign', '--rotation-min-sdk-version', $Policy.androidRotationMinSdk,
+        '--lineage', $Lineage, '--ks', $PreviousKeyStore, '--ks-key-alias', 'androiddebugkey',
+        '--ks-pass', 'env:CATALOG_PREVIOUS', '--next-signer', '--ks', $CurrentStore,
+        '--ks-key-alias', 'media-catalog', '--ks-pass', 'env:CATALOG_CURRENT',
+        '--v4-signing-enabled', 'false', '--out', $OutputPath, $Unsigned
+    )) { $Start.ArgumentList.Add($Arg) }
+    try {
+        foreach ($Name in $Passwords.Keys) {
+            $Secret = ConvertTo-SecureString (Get-Content -LiteralPath $Passwords[$Name] -Raw).Trim()
+            try { $Start.Environment[$Name] = [pscredential]::new('local', $Secret).GetNetworkCredential().Password }
+            finally { $Secret.Dispose() }
+        }
+        $Signer = [Diagnostics.Process]::Start($Start)
+    } finally {
+        foreach ($Name in $Passwords.Keys) { $null = $Start.Environment.Remove($Name) }
+    }
+    try {
+        $Signer.WaitForExit()
+        if ($Signer.ExitCode -ne 0) { throw 'Android signing failed.' }
+    } finally { $Signer.Dispose() }
+}
 $Saved = @{}
 foreach ($Name in @('JAVA_HOME','ANDROID_HOME','ANDROID_SDK_ROOT','GRADLE_USER_HOME','PYTHONPYCACHEPREFIX','Path')) { $Saved[$Name] = [Environment]::GetEnvironmentVariable($Name, 'Process') }
 Push-Location $RepoRoot
@@ -38,7 +79,9 @@ try {
         $Artifact = Join-Path $PreviewRoot "artifacts/MediaCatalog-$Version-android-beta.apk"
     }
     $Assets = "$Build/beta"
-    if (Test-Path -LiteralPath $Artifact) { throw "Versioned artifact exists; preserve it: $Artifact" }
+    foreach ($Suffix in @('', '.manifest.json', '.sha256')) {
+        if (Test-Path -LiteralPath ($Artifact + $Suffix)) { throw "Versioned output exists; preserve it: $Artifact$Suffix" }
+    }
     New-Item -ItemType Directory -Force -Path $Assets | Out-Null
     $JavaVersion = (& (Join-Path $SelectedJava 'bin/java.exe') --version | Select-Object -First 1)
     $Prepare = @('scripts/beta_package.py','prepare','--target','android','--output',"$Assets/build-manifest.json", '--tool', "java=$JavaVersion", '--tool','gradle=8.14.3','--tool','androidSdk=36')
@@ -58,16 +101,17 @@ try {
     $BuildPython = (Resolve-Path -LiteralPath $Python).Path
     & (Join-Path $RepoRoot 'android/gradlew.bat') -p android --no-daemon "-PbetaAssetsDirectory=$AssetDirectory" "-PandroidBuildPython=$BuildPython" :app:assembleBeta :app:testBetaUnitTest :app:lintBeta
     if ($LASTEXITCODE -ne 0) { throw 'Android beta build/test/lint failed.' }
-    $Apk = 'android/app/build/outputs/apk/beta/app-beta.apk'
-    $CertificateOutput = (& $ApkSigner verify --verbose --print-certs $Apk | Out-String)
-    if ($LASTEXITCODE -ne 0 -or $CertificateOutput -notmatch 'Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]{64})') { throw 'APK signature verification failed.' }
-    $Certificate = $Matches[1].ToLowerInvariant()
-    $Policy = Get-Content -LiteralPath packaging/beta-policy.json -Raw | ConvertFrom-Json
-    if ($Certificate -ne $Policy.androidCertificateSha256) { throw 'APK signer does not match the preserved beta identity.' }
+    $Unsigned = 'android/app/build/outputs/apk/beta/app-beta-unsigned.apk'
+    $Staging = Join-Path $RepoRoot ('.build/android-signed/' + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path $Staging | Out-Null
+    $Candidate = Join-Path $Staging (Split-Path $Artifact -Leaf)
+    New-SignedApk $Unsigned $Candidate
+    & $Python scripts/beta_package.py finalize --artifact $Candidate --manifest "$Assets/build-manifest.json" --apksigner-jar $ApkSigner
+    if ($LASTEXITCODE -ne 0) { throw 'Final APK signature, inventory or provenance verification failed.' }
     New-Item -ItemType Directory -Force -Path (Split-Path $Artifact) | Out-Null
-    Copy-Item -LiteralPath $Apk -Destination $Artifact
-    & $Python scripts/beta_package.py finalize --artifact $Artifact --manifest "$Assets/build-manifest.json" --certificate $Certificate
-    if ($LASTEXITCODE -ne 0) { throw 'Final APK inventory/provenance verification failed.' }
+    foreach ($Suffix in @('.manifest.json', '.sha256', '')) {
+        [IO.File]::Move($Candidate + $Suffix, [IO.Path]::Combine($RepoRoot, $Artifact) + $Suffix)
+    }
     Write-Host "Signed sideload beta APK: $Artifact"
 } finally {
     foreach ($Name in $Saved.Keys) { [Environment]::SetEnvironmentVariable($Name, $Saved[$Name], 'Process') }
