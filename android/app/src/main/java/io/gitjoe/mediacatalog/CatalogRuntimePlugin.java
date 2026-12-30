@@ -20,6 +20,8 @@ import java.util.concurrent.*;
 /** Lifecycle and bounded transfers for the single selected local catalog. */
 @CapacitorPlugin(name = "CatalogRuntime")
 public final class CatalogRuntimePlugin extends Plugin {
+    private static final int MAX_SKIN_BYTES = 2 * 1024 * 1024;
+    private byte[] pendingSkinExport;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private CatalogStore store;
     private CatalogDocuments documents;
@@ -257,6 +259,67 @@ public final class CatalogRuntimePlugin extends Plugin {
     @PluginMethod public void setResume(PluginCall call) { run(call, () -> { store.setResume(Boolean.TRUE.equals(call.getBoolean("enabled"))); return response(); }); }
     @PluginMethod public void savePage(PluginCall call) { run(call, () -> { store.page(call.getString("page")); if (active != null) active.put("page", store.state().getJSONObject("active").getString("page")); return response(); }); }
     @PluginMethod public void savePreferences(PluginCall call) { run(call, () -> { store.preferences(call.getObject("value")); return response(); }); }
+
+    static byte[] skinBytes(Object name, Object value) {
+        if (!CatalogStore.isCommunityLayout(name) || !(value instanceof String)) throw new IllegalArgumentException();
+        String encoded = (String) value;
+        if (encoded.isEmpty() || encoded.length() > ((MAX_SKIN_BYTES + 2) / 3) * 4) throw new IllegalArgumentException();
+        byte[] bytes = Base64.decode(encoded, Base64.NO_WRAP);
+        if (bytes.length > MAX_SKIN_BYTES || !Base64.encodeToString(bytes, Base64.NO_WRAP).equals(encoded)) {
+            throw new IllegalArgumentException();
+        }
+        return bytes;
+    }
+
+    @PluginMethod public void exportSkinPackage(PluginCall call) {
+        Object name = call.getData().opt("name");
+        byte[] bytes;
+        try {
+            // Capacitor persists pending activity arguments in a Bundle. Keep the ZIP out of it.
+            if (call.getData().length() != 2) throw new IllegalArgumentException();
+            bytes = skinBytes(name, call.getData().remove("base64"));
+        } catch (IllegalArgumentException error) {
+            call.reject("Érvénytelen skincsomag."); return;
+        }
+        getActivity().runOnUiThread(() -> {
+            if (destroyed || pendingSkinExport != null) {
+                call.reject("A mentés most nem indítható el."); return;
+            }
+            pendingSkinExport = bytes;
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream")
+                .putExtra(Intent.EXTRA_TITLE, name + ".vmcs");
+            try { startActivityForResult(call, intent, "skinDestinationChosen"); }
+            catch (RuntimeException error) {
+                pendingSkinExport = null;
+                call.reject("A fájlválasztó nem érhető el.");
+            }
+        });
+    }
+
+    @ActivityCallback private void skinDestinationChosen(PluginCall call, ActivityResult result) {
+        byte[] bytes = pendingSkinExport;
+        pendingSkinExport = null;
+        if (call == null || destroyed) return;
+        if (result.getResultCode() == Activity.RESULT_CANCELED) {
+            call.resolve(new JSObject().put("saved", false)); return;
+        }
+        Intent data = result.getData();
+        Uri uri = data == null ? null : data.getData();
+        if (bytes == null || result.getResultCode() != Activity.RESULT_OK || uri == null
+                || !"content".equals(uri.getScheme()) || (data.getFlags() & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) == 0) {
+            call.reject("A skincsomag mentése megszakadt."); return;
+        }
+        run(call, () -> {
+            try (OutputStream output = getContext().getContentResolver().openOutputStream(uri, "wt")) {
+                if (output == null) throw new IOException();
+                output.write(bytes);
+            } catch (IOException | SecurityException error) {
+                throw new IOException("A skincsomag mentése nem sikerült.");
+            }
+            return new JSONObject().put("saved", true);
+        });
+    }
 
     @PluginMethod public void exitApp(PluginCall call) {
         run(call, () -> {

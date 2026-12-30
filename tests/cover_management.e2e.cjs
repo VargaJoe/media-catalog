@@ -81,9 +81,15 @@ const root = path.resolve(__dirname, '..');
             await state('selected');
             assert.ok(await manager.locator('.cover-preview-row img').evaluate(img=>img.complete && img.naturalWidth===8));
         };
+        const openCovers = async () => {
+            await page.locator('.tab-button[onclick*="covers"]').waitFor({state:'attached'});
+            const picker = page.locator('#book-form-container .section-picker select');
+            if (await picker.isVisible()) await picker.selectOption('covers');
+            else await page.locator('.tab-button[onclick*="covers"]').click();
+        };
         const open = async item => {
             await page.evaluate(id=>app.startEditItem(id),item.id);
-            await page.locator('.tab-button[onclick*="covers"]').click();
+            await openCovers();
         };
         const close = () => page.evaluate(()=>app.hideForm());
         for (const [index,item] of items.entries()) {
@@ -127,7 +133,7 @@ const root = path.resolve(__dirname, '..');
             await page.evaluate(type=>type==='book'?app.showAddBookForm():app.showAddItemForm(type),mediaType);
             const form = page.locator(mediaType==='book'?'#book-form':'#item-form');
             await form.locator('input[name=title]').first().fill('New '+mediaType);
-            await page.locator('.tab-button[onclick*="covers"]').click();
+            await openCovers();
             await manager.locator('[data-cover-file]').setInputFiles({name:'invalid.png',mimeType:'image/png',buffer:Buffer.from('bad')});
             await state('invalid');
             await select('purple');

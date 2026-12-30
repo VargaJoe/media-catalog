@@ -106,6 +106,93 @@ class SessionTests(unittest.TestCase):
             self.assertNotIn("secret", state.path.read_text())
 
 
+class SkinLibraryTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.profile = Path(temporary.name) / "profile"
+        self.bridge = DesktopCatalog("http://127.0.0.1:43111", self.profile)
+        self.options = {"order": ["title", "links"], "fields": ["title", "isbn_13", "3D"]}
+        self.payload = json.dumps({"packages": {"vmcs-example": "UEsDBA=="},
+                                   "preferences": {"dense-v1": self.options, "vmcs-example": self.options}})
+
+    def test_library_survives_catalog_switches_and_changes_of_origin(self):
+        self.assertEqual(self.bridge.read_skin_library(), "")
+        self.assertFalse(self.profile.exists())
+        self.assertTrue(self.bridge.save_skin_library(self.payload))
+        for host in ("one", "two"):
+            self.bridge.open_catalog({"mode": "remote", "url": f"https://{host}.example.test"})
+            self.assertEqual(self.bridge.read_skin_library(), self.payload)
+            self.bridge.close_catalog()
+        self.assertNotIn("packages", (self.profile / "catalog-session.json").read_text())
+        self.assertEqual(DesktopCatalog("http://127.0.0.1:45222", self.profile).read_skin_library(), self.payload)
+
+    def test_second_window_cannot_overwrite_changes_it_has_not_loaded(self):
+        second = DesktopCatalog("http://127.0.0.1:45222", self.profile)
+        empty = '{"packages":{},"preferences":{}}'
+        self.assertEqual(second.read_skin_library(), "")
+        self.bridge.save_skin_library(self.payload)
+        with self.assertRaises(ValueError):
+            second.save_skin_library(empty)
+        self.assertEqual(second.read_skin_library(), self.payload)
+        self.assertTrue(second.save_skin_library(empty))
+        with self.assertRaises(ValueError):
+            self.bridge.save_skin_library(self.payload)
+        self.assertEqual(self.bridge.read_skin_library(), empty)
+
+    def test_display_preferences_accept_only_builtins_and_community_ids(self):
+        longest = "vmcs-" + "a" * 48
+        for layout in ("dense-v1", "comfortable-v1", "detailed-v1", "timeline-v1", "vmcs-a0-", longest):
+            selection = {"layout": layout, "appearance": "dark"}
+            self.bridge.save_catalog_preferences(selection)
+            restarted = DesktopCatalog("http://127.0.0.1:45222", self.profile)
+            self.assertEqual(restarted.load_catalog_session()["preferences"], selection)
+        for layout in ("vmcs-a0", "vmcs-0ab", "vmcs-Test", "vmcs-őab", "vmcs-abc\n",
+                       "vmcs-../test", "vmcs-a_b", longest + "a", [], None):
+            with self.subTest(layout=layout), self.assertRaises(ValueError):
+                self.bridge.save_catalog_preferences({"layout": layout, "appearance": "system"})
+        with self.assertRaises(ValueError):
+            self.bridge.save_catalog_preferences({"layout": "dense-v1", "appearance": "vmcs-abc"})
+        self.assertEqual(self.bridge.load_catalog_session()["preferences"], selection)
+
+    def test_invalid_or_failed_writes_preserve_library(self):
+        self.bridge.save_skin_library(self.payload)
+        invalid = [
+            None, {}, "", "[]", self.payload + "ő", '{"packages": {}, "preferences": {}, "packages": {}}',
+            json.dumps({"packages": {}, "preferences": {}, "path": "/elsewhere"}),
+        ]
+        for packages in ([], {"dense-v1": "QQ=="}, {"vmcs-../save": "QQ=="}, {"vmcs-abc": "QQ="},
+                         {"vmcs-abc": ""}, {"vmcs-abc": []}, {f"vmcs-key{i}": "QQ==" for i in range(25)}):
+            invalid.append(json.dumps({"packages": packages, "preferences": {}}))
+        for preferences in ([], {"unknown": self.options}, {"vmcs-abc": {**self.options, "token": "test"}},
+                            {"dense-v1": {"fields": []}}, {"dense-v1": {**self.options, "order": "title"}},
+                            *({"dense-v1": {**self.options, "fields": [key]}}
+                              for key in ("../path", "", "a" * 65, "ő", 2, {}))):
+            invalid.append(json.dumps({"packages": {}, "preferences": preferences}))
+        for index, value in enumerate(invalid):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                self.bridge.save_skin_library(value)
+        with patch("desktop_catalog.os.replace", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            self.bridge.save_skin_library('{"packages":{},"preferences":{}}')
+        self.assertEqual(self.bridge.read_skin_library(), self.payload)
+        self.assertEqual(list(self.profile.glob("*.tmp")), [])
+
+    def test_exact_library_limit_and_corrupt_file_recovery(self):
+        library = {"packages": {f"vmcs-key{i}": "QQ==" for i in range(24)}, "preferences": {}}
+        payload = json.dumps(library).ljust(4 * 1024 * 1024)
+        self.assertTrue(self.bridge.save_skin_library(payload))
+        self.assertEqual(self.bridge.read_skin_library(), payload)
+        with self.assertRaises(ValueError):
+            self.bridge.save_skin_library(payload + " ")
+        path = self.profile / "skin-library.json"
+        self.assertEqual(path.read_bytes(), payload.encode("ascii"))
+        for corrupt in (b"\xff", b"{}", (payload + " ").encode("ascii")):
+            path.write_bytes(corrupt)
+            with self.assertRaises(ValueError):
+                self.bridge.read_skin_library()
+            self.assertEqual(path.read_bytes(), corrupt)
+
+
 class OperationMarkerTests(unittest.TestCase):
     photo_key = "media-catalog.photo-save.v1"
     import_key = "media-catalog.pending-import.v1"

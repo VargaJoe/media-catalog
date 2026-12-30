@@ -146,13 +146,22 @@ def get_item_person_repository() -> ItemPersonRepository:
     with repository_init_lock:
         return SQLiteItemPersonRepository()
 
-# Serve static files
-app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+class ClientFiles(StaticFiles):
+    """Revalidate the web client together after a server update."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if path.endswith((".html", ".js", ".css")):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/static", ClientFiles(directory=str(STATIC_DIR)), name="static")
 
 # Serve layouts separately for better organization
 layouts_dir = STATIC_DIR / "layouts"
 if layouts_dir.exists():
-    app.mount("/layouts", StaticFiles(directory=str(layouts_dir)), name="layouts")
+    app.mount("/layouts", ClientFiles(directory=str(layouts_dir)), name="layouts")
 
 # Serve media files (covers, etc.)
 app.mount("/media", StaticFiles(directory=str(MEDIA_DIR)), name="media")
@@ -161,7 +170,7 @@ app.mount("/media", StaticFiles(directory=str(MEDIA_DIR)), name="media")
 @app.get("/")
 async def root():
     """Serve the main SPA index.html"""
-    return FileResponse(str(STATIC_DIR / "index.html"))
+    return FileResponse(str(STATIC_DIR / "index.html"), headers={"Cache-Control": "no-cache"})
 
 # ============== Cover Upload API ==============
 
@@ -898,7 +907,3 @@ def set_item_metadata(
 from api.enrichment import install_enrichment_routes
 
 install_enrichment_routes(app, get_item_repository, search_books_external)
-
-# Mount static files
-app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-app.mount("/media", StaticFiles(directory=str(MEDIA_DIR)), name="media")

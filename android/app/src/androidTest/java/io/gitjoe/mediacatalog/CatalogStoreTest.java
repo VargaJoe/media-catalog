@@ -2,6 +2,7 @@ package io.gitjoe.mediacatalog;
 
 import static org.junit.Assert.*;
 import android.content.Context;
+import android.util.Base64;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.File;
@@ -95,6 +96,32 @@ public class CatalogStoreTest {
         assertEquals("timeline-v1", saved.getString("layout"));
         try { store.preferences(new JSONObject().put("layout", "huge")); fail(); } catch (IOException expected) { }
         try { store.page("../home"); fail(); } catch (IOException expected) { }
+    }
+
+    @Test public void communityLayoutsPersistWithoutAllowingArbitraryNames() throws Exception {
+        String longest = "vmcs-" + new String(new char[48]).replace('\0', 'a');
+        for (String id : new String[]{"dense-v1", "comfortable-v1", "detailed-v1", "timeline-v1", "vmcs-a0-", longest}) {
+            store.preferences(new JSONObject().put("layout", id));
+            assertEquals(id, new CatalogStore(state, false).startup().getJSONObject("preferences").getString("layout"));
+        }
+        for (Object id : new Object[]{"vmcs-a0", "vmcs-0ab", "vmcs-Test", "vmcs-őab", "vmcs-abc\n",
+                "vmcs-../test", "vmcs-a_b", longest + "a", 123, JSONObject.NULL}) {
+            try { store.preferences(new JSONObject().put("layout", id)); fail(); } catch (IOException expected) { }
+        }
+        assertEquals(longest, store.state().getJSONObject("preferences").getString("layout"));
+        try { store.preferences(new JSONObject().put("appearance", "vmcs-abc")); fail(); } catch (IOException expected) { }
+    }
+
+    @Test public void exportedSkinBytesAreBoundedAndCommunityOnly() {
+        byte[] largest = new byte[2 * 1024 * 1024];
+        String encoded = Base64.encodeToString(largest, Base64.NO_WRAP);
+        assertArrayEquals(largest, CatalogRuntimePlugin.skinBytes("vmcs-example", encoded));
+        for (String invalid : new String[]{"", "!!", "QQ=", "QQ==\n", encoded.replace('=', 'A')}) {
+            try { CatalogRuntimePlugin.skinBytes("vmcs-example", invalid); fail(); } catch (IllegalArgumentException expected) { }
+        }
+        for (String name : new String[]{"dense-v1", "vmcs-../save", "vmcs-example.vmcs"}) {
+            try { CatalogRuntimePlugin.skinBytes(name, "QQ=="); fail(); } catch (IllegalArgumentException expected) { }
+        }
     }
 
     @Test public void remoteCredentialsQueriesFragmentsAndProductionHttpAreRejected() throws Exception {

@@ -1,0 +1,7 @@
+{
+  "template": "grid",
+  "card": ["title", "creator", "year", "badge", "game"],
+  "minCardWidth": 198,
+  "gap": 18,
+  "radius": 16
+}

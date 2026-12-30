@@ -12,7 +12,9 @@
     "test:browser-photo": "node tests/browser_photo.e2e.cjs",
     "test:skins": "node tests/skins.e2e.cjs",
     "test:item-details": "node tests/item_details.e2e.cjs",
-    "posttest:client": "node --test tests/cover_viewer.test.cjs tests/item_details.test.cjs",
+    "posttest:client": "node --test tests/cover_viewer.test.cjs tests/item_details.test.cjs tests/item_rows.test.cjs tests/quick_view.test.cjs tests/skin_archive.test.cjs tests/skin_format.test.cjs",
+    "build:skins": "node scripts/build_skins.cjs",
+    "test:vmcs": "node tests/vmcs.e2e.cjs",
     "test:whole-app": "node tests/whole_app.e2e.cjs",
     "test:tracking": "node tests/personal_tracking.e2e.cjs",
     "test:collections": "node tests/collections.e2e.cjs",
@@ -42,14 +44,14 @@
   },
   "overrides": {
     "@capacitor/cli": {
-      "tar": "8.0.2"
+      "tar": "8.2.3"
     },
     "cross-spawn": "7.1.1",
     "rimraf": {
       "glob": "14.0.6"
     },
     "glob": {
-      "minimatch": "11.0.10"
+      "minimatch": "11.0.31"
     }
   }
 }

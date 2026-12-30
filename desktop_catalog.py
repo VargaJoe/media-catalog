@@ -1,6 +1,7 @@
 """Native lifecycle and process ownership, independent of the catalog engine."""
 from __future__ import annotations
 
+from base64 import b64decode, b64encode
 import copy
 from contextlib import contextmanager
 import hashlib
@@ -20,6 +21,11 @@ from urllib.request import Request, urlopen
 
 PAGES = {"home", "library", "people", "import", "settings", "history", "progress", "lists"}
 LAYOUTS = {"dense-v1", "comfortable-v1", "detailed-v1", "timeline-v1"}
+_COMMUNITY_LAYOUT = re.compile(r"vmcs-[a-z][a-z0-9-]{2,47}")
+_SKIN_FIELD = re.compile(r"[A-Za-z0-9_]{1,64}")
+_SKIN_LIBRARY_LIMIT = 4 * 1024 * 1024
+_SKIN_PACKAGE_LIMIT = 2 * 1024 * 1024
+_SKIN_PACKAGE_COUNT = 24
 _PHOTO_MARKER = "media-catalog.photo-save.v1"
 _IMPORT_MARKER = "media-catalog.pending-import.v1"
 _PERSONAL_MARKER = "media-catalog.personal.pending.v1"
@@ -220,27 +226,70 @@ def _operation_storage_lock(path):
         kernel.CloseHandle(handle)
 
 
+def _valid_layout(value):
+    return isinstance(value, str) and (value in LAYOUTS or _COMMUNITY_LAYOUT.fullmatch(value) is not None)
+
+
 def preferences(value):
     if (not isinstance(value, dict) or set(value) != {"layout", "appearance"}
-            or value["layout"] not in LAYOUTS or value["appearance"] not in {"system", "light", "dark"}):
+            or not _valid_layout(value["layout"]) or value["appearance"] not in ("system", "light", "dark")):
         raise ValueError("Invalid display preferences")
     return value.copy()
 
 
-def atomic_json(path: Path, value: dict) -> None:
+def _skin_package(name, encoded):
+    # The shared client validates the archive. Native code only transports opaque bytes.
+    if (not isinstance(name, str) or not _COMMUNITY_LAYOUT.fullmatch(name)
+            or not isinstance(encoded, str) or not encoded
+            or len(encoded) > ((_SKIN_PACKAGE_LIMIT + 2) // 3) * 4):
+        raise ValueError("Invalid skin package")
+    content = b64decode(encoded, validate=True)
+    if len(content) > _SKIN_PACKAGE_LIMIT or b64encode(content).decode("ascii") != encoded:
+        raise ValueError("Invalid skin package")
+    return content
+
+
+def _validate_skin_library(value):
+    if not isinstance(value, str) or len(value) > _SKIN_LIBRARY_LIMIT or not value.isascii():
+        raise ValueError("Invalid skin library")
+    try:
+        library = json.loads(value, object_pairs_hook=_unique_json_object)
+    except (ValueError, RecursionError) as error:
+        raise ValueError("Invalid skin library") from error
+    if not isinstance(library, dict) or set(library) != {"packages", "preferences"}:
+        raise ValueError("Invalid skin library")
+    packages, settings = library["packages"], library["preferences"]
+    if (not isinstance(packages, dict) or len(packages) > _SKIN_PACKAGE_COUNT
+            or not isinstance(settings, dict) or len(settings) > _SKIN_PACKAGE_COUNT + len(LAYOUTS)):
+        raise ValueError("Invalid skin library")
+    for name, encoded in packages.items():
+        _skin_package(name, encoded)
+    for name, options in settings.items():
+        if not _valid_layout(name) or not isinstance(options, dict) or set(options) != {"order", "fields"}:
+            raise ValueError("Invalid skin preferences")
+        for fields in options.values():
+            if (not isinstance(fields, list) or len(fields) > 256
+                    or any(not isinstance(key, str) or not _SKIN_FIELD.fullmatch(key) for key in fields)):
+                raise ValueError("Invalid skin fields")
+
+
+def _atomic_write(path: Path, content: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                         suffix=".tmp", delete=False) as output:
+        with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as output:
             temporary = Path(output.name)
-            json.dump(value, output, ensure_ascii=False)
+            output.write(content)
             output.flush()
             os.fsync(output.fileno())
         os.replace(temporary, path)
     finally:
         if temporary:
             temporary.unlink(missing_ok=True)
+
+
+def atomic_json(path: Path, value: dict) -> None:
+    _atomic_write(path, json.dumps(value, ensure_ascii=False).encode("utf-8"))
 
 
 def descriptor(value):
@@ -394,6 +443,8 @@ class DesktopCatalog:
         root = profile_dir or Path(os.environ.get("MEDIA_CATALOG_PROFILE_DIR") or
                                    str(Path(os.environ.get("LOCALAPPDATA", Path.home())) / "MediaCatalog"))
         self._session = CatalogSession(root / "catalog-session.json")
+        self._skin_library_path = root / "skin-library.json"
+        self._skin_library_version = None
         self._operations_path = root / "catalog-operations.json"
         self._order_folder = root / "catalog-orders"
         self._catalog_folder_path = root / "catalog-folder.json"
@@ -642,6 +693,49 @@ class DesktopCatalog:
     def save_catalog_preferences(self, value):
         with self._lock:
             self._session.update(preferences=preferences(value))
+
+    def _skin_library_snapshot(self):
+        try:
+            with self._skin_library_path.open("rb") as source:
+                content = source.read(_SKIN_LIBRARY_LIMIT + 1)
+        except FileNotFoundError:
+            return b"", None
+        return content, hashlib.sha256(content).digest()
+
+    def read_skin_library(self):
+        with self._lock, _operation_storage_lock(self._skin_library_path):
+            content, version = self._skin_library_snapshot()
+            value = content.decode("ascii")
+            if version is not None:
+                _validate_skin_library(value)
+            self._skin_library_version = version
+            return value
+
+    def save_skin_library(self, value):
+        with self._lock, _operation_storage_lock(self._skin_library_path):
+            _validate_skin_library(value)
+            # A second window can update the same profile from a different WebView origin.
+            if self._skin_library_snapshot()[1] != self._skin_library_version:
+                raise ValueError("A skintár másik ablakban változott. Indítsd újra az alkalmazást.")
+            content = value.encode("ascii")
+            _atomic_write(self._skin_library_path, content)
+            self._skin_library_version = hashlib.sha256(content).digest()
+            return True
+
+    def export_skin_package(self, name, base64):
+        import webview
+        with self._lock:
+            content = _skin_package(name, base64)
+            chosen = self._window.create_file_dialog(webview.FileDialog.SAVE,
+                                                     save_filename=name + ".vmcs",
+                                                     file_types=("Media Catalog skin (*.vmcs)",))
+            if not chosen:
+                return False
+            path = Path(chosen[0])
+            if not path.is_absolute() or path.suffix.lower() != ".vmcs":
+                raise ValueError("Choose a .vmcs file")
+            _atomic_write(path, content)
+            return True
 
     def save_catalog_order(self, key, value):
         with self._lock:

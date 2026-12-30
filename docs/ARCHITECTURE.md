@@ -1,5 +1,8 @@
 # Architecture and development
 
+See [VMCS skin packages](vmcs.md) for the shelf, quick view and item sheet
+templates, authoring guide and compatibility rules.
+
 ## Follow a request
 
 1. [The shared interface](../static/index.html) loads the app shell and

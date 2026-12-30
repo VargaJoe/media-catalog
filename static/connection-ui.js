@@ -26,11 +26,18 @@
     }
 
     async function start() {
+        // app.js replaces a stale web shell before opening a catalog.
+        if (typeof layoutManager === 'undefined' || !layoutManager.restore) return;
         if (config.native && ['windows', 'android'].includes(config.platform)) {
-            try { await CatalogLifecycle.start(client, android ? AndroidCatalog.create(client) : await desktopBridge()); }
+            try {
+                const bridge = android ? AndroidCatalog.create(client) : await desktopBridge();
+                await layoutManager.restore(bridge);
+                await CatalogLifecycle.start(client, bridge);
+            }
             catch (error) { document.getElementById('connection-message').textContent = error.message; }
             return;
         }
+        await layoutManager.restore();
         const panel = document.getElementById('connection-panel');
         const form = document.getElementById('connection-form');
         const server = document.getElementById('server-url');

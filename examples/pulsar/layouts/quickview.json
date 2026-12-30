@@ -1,0 +1,10 @@
+{
+  "customizable": true,
+  "sections": [
+    {"id": "tonight", "title": "Ma estére", "fields": ["genre", "rating", "tags", "language"]},
+    {"id": "story", "title": "Röviden", "fields": ["plot", "notes"]},
+    {"id": "access", "title": "Hol találom?", "fields": ["location", "format", "acquisition_source"]},
+    "type",
+    "links"
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "customizable": true,
+  "sections": [
+    {"id": "impressions", "title": "Benyomások", "fields": ["rating", "notes", "tags"]},
+    {"id": "publisher", "title": "A kiadásról", "fields": ["publication_year", "publisher", "format", "genre"]},
+    "type",
+    {"id": "owner", "title": "A polcomon", "fields": ["location", "condition", "acquisition_date"]},
+    "links"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "template": "expanded",
+  "card": ["badge", "title", "creator", "year", "extra"],
+  "minCardWidth": 336,
+  "gap": 32,
+  "radius": 24
+}

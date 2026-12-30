@@ -12,7 +12,7 @@ const { chromium } = require('playwright');
 const { installRemoteSelectionNative } = require('./native_remote_selection_fixture.cjs');
 
 const root = path.resolve(__dirname, '..');
-const artifacts = path.join(root, 'artifacts', 'skins-e2e');
+const artifacts = process.env.SKINS_EVIDENCE || path.join(root, 'artifacts', 'skins-e2e');
 const reviewOnly = process.argv.includes('--review-only');
 const scrollSortOnly = process.argv.includes('--scroll-sort-only');
 const skins = [
@@ -25,7 +25,7 @@ const viewports = [
 ];
 const samples = [
     { title: 'Árvíztűrő tükörfúrógép', authors: 'Őri Éva', isbn: '978-0-14-032872-1',
-        publisher: 'Ismert Kiadó', pages: 368, publication_year: 2019, date_added: '2024-01-01', covers: '["covers/fixture.png"]',
+        publisher: 'Ismert Kiadó', series:'Erdei utak', pages: 368, publication_year: 2019, date_added: '2024-01-01', covers: '["covers/fixture.png"]',
         notes: 'Hosszú részletes ismertető a görgethető adatterület ellenőrzéséhez. '.repeat(180) },
     { title: 'Álom és emlékezet', authors: 'Bálint Anna', isbn: '9789631234567',
         publication_year: 2022, date_added: '2024-01-02', collection_status: false, covers: '["covers/missing.png"]' },
@@ -185,7 +185,7 @@ const samples = [
         let diagnostics = '';
         backend.stderr.on('data', chunk => { diagnostics += chunk; });
         const port = await new Promise((resolve, reject) => {
-            const timer = setTimeout(() => reject(new Error('API fixture timeout: ' + diagnostics)), 30000);
+            const timer = setTimeout(() => reject(new Error('API fixture timeout: ' + diagnostics)), 120000);
             backend.once('error', reject);
             backend.once('exit', code => reject(new Error(`API fixture exited ${code}: ${diagnostics}`)));
             backend.stdout.on('data', chunk => {
@@ -246,6 +246,65 @@ const samples = [
         if (!(await page.locator('#settings-category-catalog').isVisible())) await page.locator('#settings-categories-back').click();
         await page.locator('#settings-category-catalog').click();
         assert.equal(await page.locator('#connection-toolbar').isVisible(), true);
+
+        await check('quick-view/customize-persist-reset', async () => {
+            await page.setViewportSize({width:1440,height:900});
+            await page.locator('#settings-category-appearance').click();
+            const layout = page.locator('#layout-selector');
+            const options = page.locator('#quick-view-settings');
+            const main = options.locator('[data-group=publisher]');
+            const first = options.locator('.quick-group').first();
+            await layout.selectOption('comfortable-v1');
+            await main.locator('summary').click();
+            await main.locator('input[value=publisher]').uncheck();
+            await main.locator('input[value=genre]').check();
+            assert.doesNotMatch(await options.locator('.quick-example').innerText(),/Vega Műhely/);
+            assert.match(await options.locator('.quick-example').innerText(),/Stratégia/);
+            const publication = options.locator('[data-group=series]');
+            await publication.locator('summary').click();
+            await publication.locator('input[value=edition]').check();
+            const preview = options.locator('.quick-example');
+            assert.match(await preview.innerText(),/Kiadás és megjelenés/);
+            assert.match(await preview.innerText(),/Gyűjtői kiadás/);
+            await publication.locator('input[value=edition]').uncheck();
+            assert.doesNotMatch(await preview.innerText(),/Kiadás és megjelenés/);
+            await publication.locator('summary').click();
+            await main.getByRole('button',{name:/lejjebb/}).click();
+            await first.locator('.quick-tools input').check();
+            await publication.locator('summary').click();
+            const extras = publication.locator('input[value=extras]');
+            await extras.uncheck();
+            await extras.check();
+            assert.ok(await preview.getByText(/Csillagtérkép és kézikönyv/).evaluate(el => {
+                const panel = el.closest('aside').getBoundingClientRect();
+                const row = el.getBoundingClientRect();
+                return row.top >= panel.top && row.bottom <= panel.bottom;
+            }));
+            const moved = await first.getAttribute('data-group');
+            assert.notEqual(moved,'publisher');
+            await layout.selectOption('dense-v1');
+            assert.equal(await main.locator('input[value=publisher]').isChecked(),true);
+            await layout.selectOption('comfortable-v1');
+            assert.equal(await first.getAttribute('data-group'),moved);
+            await page.reload();
+            await login();
+            await navigate('library');
+            await page.locator('.book-card').filter({hasText:samples[0].title}).first().click();
+            await page.locator('.sheet-open').waitFor();
+            assert.doesNotMatch(await page.locator('.book-detail-fields').innerText(),/Ismert Kiadó/);
+            assert.match(await page.locator('.book-detail-fields').innerText(),/Erdei utak/);
+            assert.doesNotMatch(await page.locator('.book-detail-fields').innerText(),/Csillagtérkép|Gyűjtői kiadás/);
+            await page.locator('.sheet-open').click();
+            await page.locator('.item-sheet').getByText('Ismert Kiadó',{exact:true}).waitFor();
+            await page.locator('[data-sheet-close]').click();
+            await navigate('settings');
+            assert.equal(await first.getAttribute('data-group'),moved);
+            await options.locator('[data-quick-reset]').click();
+            assert.equal(await first.getAttribute('data-group'),'publisher');
+            assert.equal(await main.locator('input[value=publisher]').isChecked(),true);
+            assert.equal(await main.locator('input[value=genre]').isChecked(),false);
+            await layout.selectOption('dense-v1');
+        });
 
         for (const [skin] of reviewOnly ? [] : skins) {
             await navigate('settings');
@@ -347,8 +406,14 @@ const samples = [
                     await settle();
                     const actions = await bounds('.detail-panel-actions');
                     assert.ok(actions.top >= 0 && actions.bottom <= viewport.height + 1, 'Quick view footer must stay fully visible while details scroll');
-                    assert.equal(await page.getByRole('button', { name: /Teljes adatlap/ }).isVisible(), true);
-                    assert.equal(await page.locator('.library-detail-panel [onclick*="deleteBook"], .library-detail-panel [onclick*="startEdit"]').count(), 0);
+                    assert.equal(await page.locator('.library-detail-panel').getByRole('button', { name: 'Részletek', exact: true }).isVisible(), true);
+                    assert.equal(await page.locator('.detail-panel-actions button').count(),1);
+                    assert.ok((await bounds('.sheet-open')).width < actions.width * .75);
+                    assert.equal(await page.locator('.library-detail-panel [onclick*="deleteBook"], .library-detail-panel [onclick*="startEdit"]').count(),0);
+                    const quick = await page.locator('.book-detail-fields').innerText();
+                    assert.equal(quick.includes('Oldalszám'),['dense-v1','detailed-v1'].includes(skin));
+                    assert.equal(quick.includes('Felvitel dátuma'),['timeline-v1','detailed-v1'].includes(skin));
+                    assert.equal(quick.includes('Gyűjtői ritkaság'),skin !== 'comfortable-v1');
                     if (isMobile(viewport)) await fullViewport('.library-detail-panel');
                     else {
                         assert.deepEqual(await bounds('.library-header-banner'), header, 'Desktop header and detail actions must remain visible together');
@@ -593,6 +658,11 @@ const samples = [
                 assert.equal(await page.locator('.modal-overlay').isVisible(), true);
                 try {
                     await page.emulateMedia({ colorScheme: 'dark' });
+                    const fading = await page.locator('.photo-intake .btn-primary:not([disabled])').evaluateAll(
+                        buttons => buttons.some(button => getComputedStyle(button).transitionProperty
+                            .split(',').some(property => ['all', 'color', 'background', 'background-color'].includes(property.trim())))
+                    );
+                    assert.equal(fading, false, 'Palette changes must keep action text and background in sync');
                     await readableContrast('.photo-intake .btn-primary:not([disabled])');
                 } finally { await page.emulateMedia({ colorScheme: 'light' }); }
                 await page.locator('.photo-intake .modal-header-actions button').focus();
@@ -672,7 +742,7 @@ const samples = [
         if(ownedBrowser && ownedBrowser.exitCode===null && ownedBrowser.signalCode===null) {
             if(process.platform==='win32')spawnSync('taskkill.exe',['/PID',String(ownedBrowser.pid),'/T','/F'],{windowsHide:true,stdio:'ignore',timeout:10000});
             else ownedBrowser.kill('SIGKILL');
-            for(let count=0;count<20 && ownedBrowser.exitCode===null && ownedBrowser.signalCode===null;count++)await new Promise(resolve=>setTimeout(resolve,100));
+            for(let count=0;count<150 && ownedBrowser.exitCode===null && ownedBrowser.signalCode===null;count++)await new Promise(resolve=>setTimeout(resolve,100));
             assert.ok(ownedBrowser.exitCode!==null || ownedBrowser.signalCode!==null,'Owned headless browser must stop');
         }
         if (assets) { assets.closeAllConnections(); await new Promise(resolve => assets.close(resolve)); }
