@@ -83,14 +83,14 @@
                 ? ' Megmaradó egyéni beállítások: '+Object.keys(impact.display).length+
                     (impact.quick ? ' és a gyorsnézet.' : '.') : '';
             const missing = [...(skin.omissions || [])];
-            if (skin.optional?.includes('summary.byType/1') && !supported()) missing.push('summary.byType/1');
+            if (skin.optional?.includes('summary.byType/1') && !supported()) missing.push('típusspecifikus kártyaadatok');
             $('impact').textContent = 'VMCS '+skin.format+' · '+templates[skin.library.template]+' · '+
                 sheets[skin.details.template]+' adatlap · '+(skin.customizable ? 'állítható' : 'rögzített')+
                 ' gyorsnézet. '+replacement+retained+' Skintár telepítés után: '+Math.ceil(impact.bytes/1024)+
                 ' / 4096 KiB.'+(missing.length ? ' Kihagyott képességek: '+missing.join(', ') : '');
             $('apply').textContent = previous ? 'Csere és használat' : 'Telepítés és használat';
             $('review').hidden = false;
-            $('review').scrollIntoView({block:'nearest'});
+            $('review').scrollIntoView({block:'start'});
         }
         function previewLegacy(skin,sample) {
             const palette = skin.palette.light;

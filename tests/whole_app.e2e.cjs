@@ -251,6 +251,46 @@ const bookXml = rows => '<bookinfo><booklist>' + rows.map(row => `<book><index>$
         }
 
         if (!process.argv.includes('--matrix-only')) {
+            await check('remote shelf paints before optional summaries and reuses the list after settings', async () => {
+                await navigate('home');
+                let items = 0, people = 0, release;
+                const gate = new Promise(resolve => { release = resolve; });
+                const list = route => { items++; return route.continue(); };
+                const persons = route => { people++; return route.continue(); };
+                const delayed = async route => { await gate; await route.continue(); };
+                await page.route(api+'/api/items',list);
+                await page.route(api+'/api/people',persons);
+                await page.route(api+'/api/items/creator-summary',delayed);
+                try {
+                    await navigate('library');
+                    await countIs(6);
+                    assert.equal(await page.evaluate(()=>app.creatorState),'loading');
+                    assert.equal(people,0);
+                    release();
+                    await page.waitForFunction(()=>app.creatorState==='ready' && app.loadedShelf === catalogClient.generation);
+                    await navigate('settings');
+                    await page.locator('#layout-selector').selectOption('dense-v1');
+                    await navigate('library');
+                    await countIs(6);
+                    assert.equal(items,1,'Presentation changes do not require a second full download');
+                } finally {
+                    release();
+                    await page.unroute(api+'/api/items/creator-summary',delayed);
+                    await page.unroute(api+'/api/items',list);
+                    await page.unroute(api+'/api/people',persons);
+                }
+            });
+            await check('remote list failure retries in place without losing the session', async () => {
+                await page.route(api+'/api/items',route=>route.abort('timedout'),{times:1});
+                await page.evaluate(()=>app.render('library'));
+                const retry = page.locator('#library-load-status button');
+                await retry.waitFor();
+                assert.equal(await page.evaluate(()=>catalogClient.state),'ready');
+                assert.equal(await page.locator('#connection-panel').isVisible(),false);
+                await retry.click();
+                await countIs(6);
+                assert.equal(await page.locator('#library-load-status').isVisible(),false);
+            });
             await check('shared panel delayed mobile detail releases menu inert state', async () => {
                 await page.setViewportSize({ width:390, height:844 }); await navigate('library');
                 let arrived, release;

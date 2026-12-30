@@ -56,6 +56,38 @@ async function scenario({page,url,fixtureToken,login,go,layout,upload,download,c
     await login();
     await page.waitForSelector('#books-list .book-card');
     await go('settings');
+    await page.setViewportSize({width:432,height:900});
+    await layout.selectOption('timeline-v1');
+    await active('timeline-v1');
+    await page.waitForFunction(()=>document.getElementById('layout-stylesheet').sheet?.href.includes('timeline-v1'));
+    await layout.focus();
+    const spacing = await layout.evaluate(el=>{
+        const label = document.querySelector('label[for=layout-selector]');
+        return [label.offsetHeight, document.getElementById('skin-author').getBoundingClientRect().top - el.getBoundingClientRect().bottom];
+    });
+    assert.ok(spacing[0] > 10 && spacing[1] >= 10, 'The mobile label and focus outline must clear the author line');
+    assert.equal(await layout.locator('option:checked').innerText(),'Alkony');
+    await capture('alkony-mobile');
+    await upload(bytes);
+    await page.locator('#skin-try .flow-card').first().waitFor();
+    for (const width of [320,432,844]) {
+        await page.setViewportSize({width,height:width===844?390:900});
+        await page.waitForFunction(()=>document.querySelector('#skin-try .flow-cover')?.offsetWidth>0);
+        const dimensions = await page.locator('#skin-try .flow-frame').evaluate(frame=>({
+            overflow:frame.scrollHeight-frame.clientHeight,
+            horizontal:document.documentElement.scrollWidth-innerWidth,
+            actionsFirst:document.getElementById('skin-apply').getBoundingClientRect().bottom < frame.getBoundingClientRect().top
+        }));
+        assert.ok(dimensions.overflow<=1 && dimensions.horizontal<=1 && dimensions.actionsFirst, JSON.stringify(dimensions));
+        if (width===432) {
+            await page.locator('#skin-review').evaluate(el=>el.scrollIntoView({block:'start'}));
+            await capture('mobile-install');
+        }
+    }
+    await page.click('#skin-cancel');
+    await layout.selectOption('dense-v1');
+    await active('dense-v1');
+    await page.setViewportSize({width:1440,height:900});
     await upload(bytes);
     await page.locator('#skin-try .flow-card').first().waitFor();
     assert.equal(await page.locator('#skin-try .flow-card').count(),6);
@@ -95,6 +127,23 @@ async function scenario({page,url,fixtureToken,login,go,layout,upload,download,c
         await page.setViewportSize({width,height:900});
         await check();
         if (width===390) await capture('phone');
+        if (width===390) {
+            await page.click('#catalog-menu-toggle');
+            await page.waitForSelector('#catalog-menu [aria-current=page]');
+            const ratio = await page.locator('#catalog-menu [aria-current=page]').evaluate(el=>{
+                const luminance = value => {
+                    const [r,g,b] = value.match(/\d+/g).slice(0,3).map(n=>n/255)
+                        .map(n=>n<=.04045 ? n/12.92 : ((n+.055)/1.055)**2.4);
+                    return r*.2126+g*.7152+b*.0722;
+                };
+                const style = getComputedStyle(el);
+                const pair = [style.color,style.backgroundColor].map(luminance);
+                return (Math.max(...pair)+.05)/(Math.min(...pair)+.05);
+            });
+            assert.ok(ratio>=4.5,'Selected menu item contrast: '+ratio);
+            await capture('pulsar-menu');
+            await page.click('#catalog-menu-close');
+        }
         await card.click();
         await page.waitForSelector('.library-detail-panel.open .flow-facts');
         await check();

@@ -331,9 +331,12 @@ test('hash navigation while disconnected does not render controls or load catalo
     assert.equal(loads, 0);
     assert.equal(element('app').innerHTML, 'Connection screen');
     catalogClient.state = 'ready';
-    app.loadPeopleOnly = async () => { catalogClient.state = 'offline'; };
+    app.loadBooks = async () => { catalogClient.state = 'offline'; };
+    app.selectedBook = { id: 1 };
+    app.renderLibrary = () => '';
+    app.loadBookAuthors = async () => { loads++; };
     await app.render('library');
-    assert.equal(loads, 0, 'a disconnect during the first request stops the next catalog request');
+    assert.equal(loads, 0, 'a disconnect during the shelf request stops the next catalog request');
 });
 
 test('portable CLZ selection sends identical attachments for preview and confirmed import', async () => {

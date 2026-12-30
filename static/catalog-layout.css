@@ -19,7 +19,7 @@ body[data-layout] .library-sort:focus-visible, body[data-layout] .library-pages 
 body[data-layout] .library-pages { position:static; display:flex; justify-content:center; flex-wrap:wrap; align-items:center; gap:.45rem; padding:.45rem 0; background:var(--catalog-surface); color:var(--catalog-text); font-size:.82rem; font-variant-numeric:tabular-nums; }
 body[data-layout] .library-pages .btn { min-width:44px; min-height:44px; margin:0; padding:0; font-size:1.15rem; }
 body[data-layout] .library-pages .btn:disabled { opacity:.45; cursor:default; }
-body[data-layout] #library-order-notice:not([hidden]) { padding:.6rem; color:var(--catalog-text); background:var(--catalog-soft); }
+body[data-layout] #library-load-status:not([hidden]), body[data-layout] #library-order-notice:not([hidden]) { padding:.6rem; color:var(--catalog-text); background:var(--catalog-soft); }
 body[data-layout] .library-header-actions { display:flex; gap:.6rem; }
 body[data-layout] .library-header-actions .btn { min-height:44px; padding:.5rem .8rem; display:flex; align-items:center; gap:.5rem; font-size:.85rem; color:var(--catalog-text); background:var(--catalog-soft); border:1px solid var(--catalog-border); }
 .catalog-icon { width:20px; height:20px; flex:0 0 20px; vertical-align:middle; }

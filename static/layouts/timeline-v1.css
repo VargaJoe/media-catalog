@@ -1050,29 +1050,6 @@ body[data-layout="timeline-v1"] .import-header-banner {
     line-height: 1.3;
   }
 
-  body[data-layout="timeline-v1"] .layout-selector-wrapper {
-    grid-column: 2;
-    grid-row: 1;
-    margin: 0;
-    min-width: 0;
-  }
-
-  body[data-layout="timeline-v1"] .layout-selector-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  body[data-layout="timeline-v1"] .layout-selector {
-    max-width: min(36vw, 9rem);
-    min-height: 40px;
-    font-size: 0.8rem;
-    padding: 0.35rem;
-  }
-
   body[data-layout="timeline-v1"] .library-header-banner,
   body[data-layout="timeline-v1"] .people-header-banner,
   body[data-layout="timeline-v1"] .import-header-banner {

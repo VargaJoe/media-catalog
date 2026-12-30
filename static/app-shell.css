@@ -62,6 +62,12 @@ body[data-theme="dark"], body[data-color-mode="dark"] {
     background: transparent;
     cursor: pointer;
 }
+body[data-layout] {
+    --shell-hover: var(--catalog-soft);
+    --shell-active: var(--catalog-soft);
+    --shell-focus: var(--catalog-primary);
+}
+body[data-layout="timeline-v1"] { --shell-hover: #2d5a8c; --shell-focus: #ffb13b; }
 .shell-icon-button:hover { background: var(--shell-hover); }
 .shell-icon-button svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .app-header .shell-brand { width: 30px; height: 30px; flex-basis: 30px; }
@@ -91,7 +97,7 @@ body[data-theme="dark"], body[data-color-mode="dark"] {
 .catalog-drawer .nav-menu { display: flex; flex-direction: column; flex-wrap: nowrap; gap: .4rem; margin: 0; padding: 0; list-style: none; }
 .catalog-drawer .nav-link { display: flex; align-items: center; width: 100%; min-height: 48px; padding: .75rem 1rem; border-radius: .6rem; color: var(--shell-text); font-size: 1rem; font-weight: 500; text-decoration: none; transition: none; }
 .catalog-drawer .nav-link:hover { color: var(--shell-text); background: var(--shell-hover); }
-.catalog-drawer .nav-link[aria-current="page"] { color: var(--shell-text); background: var(--shell-active); font-weight: 650; }
+.catalog-drawer .nav-link[aria-current="page"] { color: var(--shell-text); background: var(--shell-active); box-shadow: inset 4px 0 var(--shell-focus); font-weight: 650; }
 body.catalog-drawer-open { overflow: hidden; }
 body.catalog-disconnected .catalog-drawer-overlay, body.catalog-disconnected:not(.catalog-entry-settings) #settings-panel { display: none !important; }
 .settings-panel { max-width: 48rem; margin: 0 auto; padding: 1.25rem 0 max(2rem, env(safe-area-inset-bottom)); color: var(--shell-text); }

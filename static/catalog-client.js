@@ -117,7 +117,9 @@
         }
 
         async fetch(path, options = {}) {
-            const { quiet = false, background = false, timeout = 30000, ...init } = options;
+            const bulkRead = this.mode === 'remote' && (options.method || 'GET').toUpperCase() === 'GET' &&
+                (path === '/api/items' || path === '/api/people');
+            const { quiet = false, background = false, timeout = bulkRead ? 120000 : 30000, onProgress, ...init } = options;
             const controller = new AbortController();
             const epoch = this.generation;
             let rejectAbort;
@@ -128,7 +130,16 @@
             const abort = () => controller.abort();
             if (init.signal?.aborted) controller.abort();
             init.signal?.addEventListener('abort', abort, { once: true });
+            // Give large remote lists time to transfer, while bounding both stalls and total duration.
             const timer = setTimeout(abort, timeout);
+            let stall = bulkRead ? setTimeout(abort, 45000) : undefined;
+            const progress = bytes => {
+                if (bulkRead) {
+                    clearTimeout(stall);
+                    stall = setTimeout(abort, 30000);
+                }
+                onProgress?.(bytes);
+            };
             this.requests.add(controller);
             const headers = new Headers(init.headers);
             if (this.native && this.token) headers.set('Authorization', `Bearer ${this.token}`);
@@ -140,7 +151,8 @@
                 }), aborted]);
                 // Keep cancellation and the deadline active until the entire body arrives.
                 // Returning a buffered Response preserves existing json()/blob() callers.
-                const body = await this.readBody(response, aborted);
+                if (bulkRead) progress(0);
+                const body = await this.readBody(response, aborted, progress);
                 if (epoch !== this.generation) throw new DOMException('Connection changed', 'AbortError');
                 if (response.status === 401 && !quiet) {
                     this.token = null;
@@ -162,13 +174,14 @@
                 throw error;
             } finally {
                 clearTimeout(timer);
+                clearTimeout(stall);
                 controller.signal.removeEventListener('abort', onAbort);
                 init.signal?.removeEventListener('abort', abort);
                 this.requests.delete(controller);
             }
         }
 
-        async readBody(response, aborted) {
+        async readBody(response, aborted, progress) {
             if (!response.body) return null;
             const reader = response.body.getReader();
             const chunks = [];
@@ -182,6 +195,7 @@
                     size += value.byteLength;
                     if (size > maxBytes) throw new RangeError('The server response exceeds the 64 MiB client limit.');
                     chunks.push(value);
+                    progress?.(size);
                 }
                 return new Blob(chunks);
             } catch (error) {

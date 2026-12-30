@@ -169,6 +169,11 @@ class App {
         page = ['home', 'library', 'people', 'import', 'settings', 'history', 'progress', 'collections'].includes(page) ? page : 'home';
         const renderRevision = this.renderRevision = (this.renderRevision || 0) + 1;
         this.catalogReturn = null;
+        // Settings change presentation only. Reuse an already loaded shelf in the same live session.
+        const reuseShelf = page === 'library' && this.currentPage === 'settings' &&
+            this.returnToShelf && this.loadedShelf === catalogClient.generation && catalogClient.mode === 'remote';
+        this.returnToShelf = page === 'settings' && this.currentPage === 'library';
+        this.shelfRequest?.abort();
         this.currentPage = page;
         this.repaintFlow = null;
         if (page !== 'library') this.selectedBook = null;
@@ -196,10 +201,12 @@ class App {
                 break;
             case 'library':
                 appDiv.innerHTML = this.renderLibrary();
-                await this.loadPeopleOnly();
+                this.syncLibraryPanels();
+                if (reuseShelf) {
+                    this.syncGameLibraryFilters();
+                    this.displayBooks();
+                } else await this.loadBooks();
                 if (window.catalogClient?.state !== 'ready' || renderRevision !== this.renderRevision) return;
-                await this.loadBooks();
-                if (renderRevision !== this.renderRevision) return;
                 if (this.selectedBook) {
                     const selected = this.books.find(item => item.id === this.selectedBook.id);
                     if (selected) {
@@ -249,7 +256,7 @@ class App {
                         <div class="library-info">
                             <h2 class="library-title">Katalógus</h2>
                             <div class="library-stats">
-                                <span class="library-count" aria-live="polite"><strong id="library-item-count">${this.books.length}</strong> <span id="library-count-label">elem</span></span>
+                                <span class="library-count" aria-live="polite"><strong id="library-item-count">…</strong> <span id="library-count-label">elem</span></span>
                                 <label class="library-sort-label">
                                     <span>Rendezés</span>
                                     <select id="library-sort" class="library-sort" aria-label="Rendezés" onchange="app.setLibrarySort(this.value)">
@@ -305,6 +312,7 @@ class App {
                         <div class="library-content">
                           <label id="library-search-row" class="library-search-row" ${this.librarySearchOpen ? '' : 'hidden'}>${window.CatalogView.icon('search')}<input id="library-search" type="search" placeholder="Cím, szerző, ISBN…" aria-label="Keresés a könyvtárban" value="${this.escapeHtml(this.libraryQuery)}" oninput="app.searchLibrary(this.value)"></label>
                           <div id="library-order-notice" role="status" hidden></div>
+                          <div id="library-load-status" role="status" hidden></div>
                           <div id="books-list"></div>
                         </div>
                         <!-- End of content area -->
@@ -439,7 +447,7 @@ class App {
             container.querySelector('[data-sheet-warning]').innerHTML = message + retry;
         };
         if (credits.value) {
-            if (!this.people.length && credits.value.length) await this.loadPeopleOnly();
+            if (!this.people.length && credits.value.length) await this.loadPeopleOnly({background:true});
             if (!current()) return;
             const section = container.querySelector('[data-sheet-credits]');
             if (section) section.innerHTML = this.creditList(credits.value) || (item.characters ? '' : 'Nincs megadott közreműködő.');
@@ -692,10 +700,10 @@ class App {
 
     // Overview, people and import controllers are installed by whole-app.js.
 
-    async loadCreators() {
+    async loadCreators(signal) {
         if (catalogClient.info?.creator_summary !== 1) return {state: 'unsupported'};
         try {
-            const response = await catalogClient.fetch('/api/items/creator-summary', {quiet: true, background: true});
+            const response = await catalogClient.fetch('/api/items/creator-summary', {quiet:true, background:true, signal, timeout:8000});
             if (!response.ok) return {state: 'error'};
             const {items} = await response.json();
             return {state: 'ready', names: new Map(items.map(item => [item.item_id, item.creator]))};
@@ -705,15 +713,36 @@ class App {
     }
 
     async loadBooks() {
-        const request = this.booksRequest = (this.booksRequest || 0) + 1;
+        this.shelfRequest?.abort();
+        this.loadedShelf = null;
+        const controller = this.shelfRequest = new AbortController();
         const revision = this.renderRevision;
         const generation = catalogClient.generation;
-        const current = () => revision === this.renderRevision && generation === catalogClient.generation && request === this.booksRequest;
+        const current = () => revision === this.renderRevision && generation === catalogClient.generation &&
+            !controller.signal.aborted && catalogClient.state === 'ready';
+        const remote = catalogClient.mode === 'remote';
+        const status = document.getElementById('library-load-status');
+        const showStatus = text => {
+            if (!status || !current()) return;
+            status.hidden = !text;
+            status.textContent = text;
+        };
+        showStatus('Katalógus betöltése…');
+        let received = 0;
         try {
-            const [response, creators] = await Promise.all([catalogClient.fetch(`${API_BASE}/items`), this.loadCreators()]);
+            // Keep a slow list read local to the shelf. Authentication failures still end the session.
+            const response = await catalogClient.fetch(`${API_BASE}/items`, {
+                background:remote, signal:controller.signal,
+                onProgress:bytes => {
+                    if (bytes - received < 512 * 1024) return;
+                    received = bytes;
+                    showStatus('Katalógus betöltése… ' + (bytes / 1048576).toFixed(1) + ' MiB');
+                }
+            });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const books = await response.json();
             if (!current()) return;
+            if (!Array.isArray(books)) throw new Error('Invalid catalog list');
             if (window.SkinFlow) {
                 const supported = response.headers?.get('X-Catalog-Features')?.split(/[, ]+/).includes('summary.byType/1');
                 this.summaries = new window.SkinFlow.Summaries(!!supported,async ids => {
@@ -722,26 +751,54 @@ class App {
                     return result.ok ? result.json() : [];
                 });
             }
-            this.creatorState = creators.state;
-            for (const book of books) book.creator = creators.names?.get(book.id);
             this.books = books;
-            await this.refreshGameLibrary(false);
-            if (!current()) return;
+            this.creatorState = catalogClient.info?.creator_summary === 1 ? 'loading' : 'unsupported';
+            // Avoid two paints for fast summaries, but never block the shelf on optional data.
+            const pending = Promise.all([this.loadCreators(controller.signal), this.refreshGameLibrary(false, controller.signal)]);
+            const preview = setTimeout(() => {
+                if (!current() || this.books !== books) return;
+                showStatus('');
+                this.displayBooks();
+                this.syncLibraryPanels();
+            }, 200);
+            const [labels] = await pending.finally(() => clearTimeout(preview));
+            if (!current() || this.books !== books) return;
+            this.creatorState = labels.state;
+            for (const book of books) book.creator = labels.names?.get(book.id);
+            this.loadedShelf = generation;
+            showStatus('');
+            const focusedCard = document.activeElement?.closest?.('#books-list .book-card')?.dataset;
+            const focusedItem = focusedCard?.flowId || focusedCard?.itemId;
             this.displayBooks();
+            if (focusedItem) {
+                const id = Number(focusedItem);
+                document.querySelector(`#books-list [data-item-id="${id}"], #books-list [data-flow-id="${id}"]`)?.focus({preventScroll:true});
+            }
         } catch (error) {
-            console.error('Error loading books:', error);
-            const container = document.getElementById('books-list');
-            if (container && current()) container.innerHTML = '<div class="empty-state" role="status"><h3>A katalógus nem tölthető be</h3><p>Az adatok lekérése sikertelen.</p><button class="btn" onclick="app.loadBooks()">Újrapróbálás</button></div>';
+            if (!current()) return;
+            console.error('Shelf load failed', error.name);
+            const message = error.name === 'AbortError'
+                ? 'A katalógus betöltése túllépte az időkorlátot.'
+                : 'A katalógus nem tölthető be. Ellenőrizd a kapcsolatot.';
+            if (status) {
+                showStatus(message + ' ');
+                const retry = document.createElement('button');
+                retry.type = 'button';
+                retry.className = 'btn';
+                retry.textContent = 'Újrapróbálás';
+                retry.onclick = () => this.loadBooks();
+                status.append(retry);
+            }
         }
     }
 
-    async refreshGameLibrary(render = true) {
+    async refreshGameLibrary(render = true, signal) {
         const books = this.books;
         const revision = this.renderRevision;
         const generation = catalogClient.generation;
         const request = this.gameSummaryRequest = (this.gameSummaryRequest || 0) + 1;
         const current = () => generation === catalogClient.generation && revision === this.renderRevision &&
-            request === this.gameSummaryRequest && books === this.books;
+            !signal?.aborted && request === this.gameSummaryRequest && books === this.books;
         for (const book of books) delete book.game_summary;
         if (!books.some(book => book.media_type === 'game')) {
             this.gameLibrarySummaryState = 'idle';
@@ -756,7 +813,7 @@ class App {
         this.gameLibrarySummaryState = 'loading';
         this.syncGameLibraryFilters();
         try {
-            const response = await catalogClient.fetch('/api/game-library/summary', {quiet: true, background: true});
+            const response = await catalogClient.fetch('/api/game-library/summary', {quiet:true, background:true, signal, timeout:8000});
             if (!response.ok) throw new Error('Game summary unavailable');
             const summary = await response.json();
             if (!current()) return false;
@@ -874,7 +931,7 @@ class App {
             };
 
             return `
-            <button type="button" class="book-card" onclick="app.viewBook(${Number(book.id)})">
+            <button type="button" class="book-card" data-item-id="${Number(book.id)}" onclick="app.viewBook(${Number(book.id)})">
                 <div class="book-cover">
                     ${this.renderBookCoverSmall(book)}
                 </div>
@@ -4323,14 +4380,12 @@ class App {
         // Load authors for read-only detail view (both old and new panel)
         await new Promise(resolve => setTimeout(resolve, 50));
 
-        // Ensure people are loaded
-        if (this.people.length === 0) {
-            await this.loadPeopleOnly();
-        }
-
         try {
-            const response = await catalogClient.fetch(`${API_BASE}/items/${bookId}/people`);
+            const response = await catalogClient.fetch(`${API_BASE}/items/${bookId}/people`, {background:true});
+            if (!response.ok) throw new Error('Item credits unavailable');
             const bookPeople = await response.json();
+            if (revision !== this.renderRevision || generation !== catalogClient.generation || this.selectedBook?.id !== bookId) return;
+            if (bookPeople.length && !this.people.length) await this.loadPeopleOnly({background:true});
             if (revision !== this.renderRevision || generation !== catalogClient.generation || this.selectedBook?.id !== bookId) return;
             this.displayBookAuthorsReadOnly(bookId, bookPeople);
             this.displayBookAuthorsReadOnly(bookId, bookPeople, 'book-authors-section-panel');

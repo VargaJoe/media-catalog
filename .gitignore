@@ -1,3 +1,6 @@
+# Local conversation attachments
+/.codex-attachments/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]

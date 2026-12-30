@@ -38,7 +38,7 @@ action. Skin packages have no hook into saving, deletion or catalog APIs.
 | Borítópolc `dense-v1` | `grid` | Publication, type, copy, notes, credits and links | `cover` |
 | Lista `comfortable-v1` | `list` | Publisher, year, format, location, rating and notes | `rows` |
 | Részletes `detailed-v1` | `expanded` | Borítópolc groups plus catalog dates | `columns` |
-| Gyűjtemény `timeline-v1` | `collection` | Personal copy first, catalog dates, compact publication, notes and links | `cards` |
+| Alkony `timeline-v1` | `collection` | Personal copy first, catalog dates, compact publication, notes and links | `cards` |
 
 The four [descriptors](../static/skin-presets.js) use the same schema and
 [compiler](../static/skin-format.js) as imported skins. Synchronous bundled
