@@ -2,8 +2,12 @@
 .skin-summary,.skin-actions { display:flex; gap:10px; align-items:center; }
 .skin-summary { font-size:.92rem; margin-bottom:14px; }
 #skin-description { margin:2px 0 0; color:var(--entry-muted); }
-#skin-swatches { display:grid; grid-template-columns:repeat(2,22px); border:1px solid var(--entry-line); border-radius:9px; overflow:hidden; flex:none; }
-#skin-swatches span { height:22px; }
+#skin-thumbnail {
+    flex:none; width:clamp(80px,26vw,112px); height:auto; aspect-ratio:112/80;
+    background:var(--catalog-bg) center/cover no-repeat; border-radius:8px;
+    box-shadow:0 0 0 1px var(--entry-line); overflow:hidden;
+}
+.skin-summary > div { min-width:0; }
 .skin-actions { flex-wrap:wrap; }
 #skin-settings .skin-actions button { padding:9px 14px; max-width:100%; overflow-wrap:anywhere; }
 #skin-settings .skin-actions :is(#skin-import,#skin-apply) { color:var(--catalog-on-primary); background:var(--catalog-primary); }

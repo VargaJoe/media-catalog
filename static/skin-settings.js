@@ -5,6 +5,64 @@
     const sheets = {cover:'borítós',rows:'soros',columns:'oszlopos',cards:'kártyás'};
     const describe = skin => skin.author+' · '+skin.version+' · '+skin.id;
 
+    // A schematic shelf, drawn from trusted geometry and the active theme's CSS tokens.
+    // No catalog data, network requests or separate artwork from the skin author.
+    function thumbnail(skin) {
+        const svg = $('thumbnail');
+        const {template,card,grid} = skin.library;
+        const flow = template === 'flow';
+        const stacked = template === 'grid' || (flow && skin.cover && card.layout.stack);
+        // Sample a desktop shelf, limiting columns so the miniature still has room for title lines.
+        const columns = flow ? Math.min(stacked ? 3 : 2,SkinFlow.columns(grid,1120).count) : stacked ? 3 : 1;
+        const rows = stacked ? 1 : template === 'list' ? 3 : 2;
+        const width = (106 / columns) - 4, height = (60 / rows) - 4;
+        const surface = skin.appearance?.card.surface || 'surface';
+        const background = skin.appearance?.background;
+        svg.replaceChildren();
+        svg.style.backgroundImage = skin.background ? 'url("'+skin.background+'")' : '';
+        svg.style.backgroundPosition = background?.anchor || 'center';
+        svg.style.backgroundSize = background?.fit || 'cover';
+        function rect(x,y,w,h,fill,rx=1,opacity=1) {
+            const node = document.createElementNS(svg.namespaceURI,'rect');
+            for (const [key,value] of Object.entries({x,y,width:w,height:h,rx,fill,opacity})) {
+                node.setAttribute(key,value);
+            }
+            svg.append(node);
+            return node;
+        }
+        if (background) rect(0,0,112,80,'var(--catalog-bg)',0,background.shade/100);
+        const accent = 'var(--entry-primary)';
+        rect(0,0,112,15,'var(--shell-header,var(--shell-surface))',0);
+        for (const y of [4,7,10]) rect(6,y,9,1.4,accent);
+        rect(21,6,30,3,accent);
+        rect(94,5,12,5,accent,2);
+        rect(0,15,112,1,'var(--entry-line)',0);
+        for (let i=0;i<columns*rows;i++) {
+            const x = 5+(i%columns)*(width+4), y = 20+Math.floor(i/columns)*(height+4);
+            const tile = rect(x,y,width,height,'var(--catalog-'+surface+')',2.5);
+            tile.setAttribute('stroke','var(--catalog-'+(skin.appearance?.card.border || 'border')+')');
+            tile.setAttribute('stroke-width','.65');
+            const cover = !flow || skin.cover;
+            const size = stacked ? 23 : rows === 3 ? 7 : 14;
+            if (cover) {
+                const left = stacked ? x+(width-size)/2 : x+3;
+                const top = y+3;
+                const h = stacked ? 34 : height-6;
+                rect(left,top,size,h,i%2 ? 'var(--catalog-muted)' : 'var(--catalog-primary)',1.5);
+                rect(left+size*.2,top+h*.2,size*.6,Math.max(1,h*.08),'var(--catalog-surface)',1,.85);
+            }
+            const start = x+(stacked || !cover ? 4 : size+7);
+            const line = y+(stacked ? 41 : rows === 3 ? 4 : 6);
+            const space = x+width-start-3;
+            rect(start,line,space*(i%2 ? .56 : .75),2.5,'var(--catalog-text)');
+            rect(start,line+5,space*.45,2,'var(--catalog-muted)',1,.75);
+            if (!stacked && rows === 2) {
+                rect(start,line+10,space*.65,2,'var(--catalog-muted)',1,.45);
+                rect(x+width-7,y+4,4,4,accent,2);
+            }
+        }
+    }
+
     function init(manager,warning) {
         const library = manager.library;
         const selector = document.getElementById('layout-selector');
@@ -39,12 +97,7 @@
                 }));
             }
             $('fixed-palette').hidden = skin.palette.light !== skin.palette.dark;
-            $('swatches').replaceChildren();
-            for (const token of ['primary','soft','text','surface']) {
-                const swatch = document.createElement('span');
-                swatch.style.backgroundColor = skin.palette.light[token];
-                $('swatches').append(swatch);
-            }
+            thumbnail(skin);
             report('');
         }
         async function run(operation) {

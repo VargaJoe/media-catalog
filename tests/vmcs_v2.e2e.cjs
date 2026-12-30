@@ -56,6 +56,24 @@ async function scenario({page,url,fixtureToken,login,go,layout,upload,download,c
     await login();
     await page.waitForSelector('#books-list .book-card');
     await go('settings');
+    const thumbnail = page.locator('#skin-thumbnail');
+    const colors = () => thumbnail.evaluate(svg => [
+        getComputedStyle(svg).backgroundColor,
+        ...Array.from(svg.children, rect=>getComputedStyle(rect).fill)
+    ]);
+    await page.setViewportSize({width:320,height:800});
+    for (const [id,count] of [['comfortable-v1',3],['detailed-v1',2],['dense-v1',3]]) {
+        await layout.selectOption(id);
+        await active(id);
+        assert.equal(await thumbnail.locator('rect[stroke]').count(),count);
+        assert.ok(await thumbnail.evaluate(el=>el.clientWidth>=80 && document.documentElement.scrollWidth<=innerWidth));
+    }
+    await page.emulateMedia({colorScheme:'dark'});
+    assert.ok((await colors()).includes('rgb(140, 213, 175)'));
+    await page.selectOption('#appearance-selector','light');
+    assert.ok((await colors()).includes('rgb(23, 77, 58)'));
+    await page.emulateMedia({colorScheme:'light'});
+    await page.selectOption('#appearance-selector','system');
     await page.setViewportSize({width:432,height:900});
     await layout.selectOption('timeline-v1');
     await active('timeline-v1');
@@ -67,6 +85,10 @@ async function scenario({page,url,fixtureToken,login,go,layout,upload,download,c
     });
     assert.ok(spacing[0] > 10 && spacing[1] >= 10, 'The mobile label and focus outline must clear the author line');
     assert.equal(await layout.locator('option:checked').innerText(),'Alkony');
+    const sunset = await colors();
+    for (const color of ['rgb(58, 58, 58)','rgb(26, 54, 93)','rgb(245, 158, 11)','rgb(255, 255, 255)']) {
+        assert.ok(sunset.includes(color), 'Alkony thumbnail missing '+color);
+    }
     await capture('alkony-mobile');
     await upload(bytes);
     await page.locator('#skin-try .flow-card').first().waitFor();
@@ -97,6 +119,9 @@ async function scenario({page,url,fixtureToken,login,go,layout,upload,download,c
     await page.locator('#skin-try .flow-card').first().click();
     await page.click('#skin-try [data-next]');
     await page.click('#skin-try [data-close]');
+    // Closing the detail panel expands the grid before its ResizeObserver updates the columns.
+    await page.waitForFunction(()=>getComputedStyle(document.querySelector('#skin-try .flow-grid'))
+        .gridTemplateColumns.split(' ').length === 3);
     const geometry = el=>[el.clientWidth,el.children[0].offsetWidth,el.querySelector('.flow-cover').offsetWidth];
     const preview = await page.locator('#skin-try .flow-grid').evaluate(geometry);
     await capture('preview');
@@ -106,6 +131,9 @@ async function scenario({page,url,fixtureToken,login,go,layout,upload,download,c
     await upload(bytes);
     await page.click('#skin-apply');
     await active('vmcs-pulsar-next');
+    assert.ok((await colors()).includes('rgb(100, 245, 223)'));
+    assert.ok(await thumbnail.evaluate(el=>getComputedStyle(el).backgroundImage.includes('data:image/png')));
+    assert.equal(await thumbnail.locator('rect[stroke]').count(),4);
     assert.deepEqual(await download(),Buffer.from(bytes));
     await go('library');
     const card = page.locator('#books-list .flow-card').first();
@@ -177,6 +205,8 @@ async function scenario({page,url,fixtureToken,login,go,layout,upload,download,c
     await upload(archive.write(readFolder(folio)));
     await page.click('#skin-apply');
     await active('vmcs-folio');
+    assert.equal(await thumbnail.locator('rect[stroke]').count(),3);
+    assert.equal(await thumbnail.evaluate(el=>getComputedStyle(el).backgroundImage),'none');
     await go('library');
     await card.waitFor();
     await page.waitForLoadState('networkidle');
