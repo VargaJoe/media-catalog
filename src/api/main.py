@@ -20,7 +20,7 @@ from api.cover_assets import create_cover_router
 from domain.game_library import GameConflict
 from api.clz_uploads import CLZCoverUploads, receive_cover_batch, upload_owner
 
-from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Form, Response, Request
+from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Form, Query, Response, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from typing import List, Optional
@@ -375,13 +375,46 @@ def import_cover_from_search(payload: CoverImportRequest):
 # Item routes
 @app.get("/api/items", response_model=List[MediaItem])
 def get_items(
+    response: Response,
     media_type: Optional[str] = None,
     repo: ItemRepository = Depends(get_item_repository), request: Request = None
 ):
     """Get all items, optionally filtered by a supported media type."""
     if media_type and media_type != "all" and media_type not in MEDIA_TYPES:
         raise HTTPException(status_code=400, detail=f"Invalid media_type. Allowed: {MEDIA_TYPES}")
+    if agent_identity(request) is None:
+        response.headers["X-Catalog-Features"] = "summary.byType/1"
     return filter_agent_items(request, repo.get_all(media_type=media_type))
+
+
+class ItemSummary(BaseModel):
+    id: int
+    media_type: str
+    pages: Optional[int] = None
+    issue_no: Optional[str] = None
+    runtime: Optional[int] = None
+    track_count: Optional[int] = None
+    platform: Optional[str] = None
+    min_players: Optional[int] = None
+    max_players: Optional[int] = None
+
+
+@app.get("/api/item-summaries", response_model=List[ItemSummary], response_model_exclude_none=True)
+def get_item_summaries(
+    request: Request,
+    ids: str = Query(max_length=2000, pattern=r"^[1-9][0-9]{0,18}(,[1-9][0-9]{0,18})*$"),
+    repo: ItemRepository = Depends(get_item_repository),
+):
+    """Return one shelf summary per requested item, for up to 100 distinct IDs."""
+    if request.query_params.multi_items() != [("ids", ids)]:
+        raise HTTPException(422, "Expected a single comma-separated ids parameter")
+    item_ids = list(dict.fromkeys(int(value) for value in ids.split(",")))
+    if len(item_ids) > 100 or any(value > 2**63 - 1 for value in item_ids):
+        raise HTTPException(422, "Expected up to 100 unique positive SQLite item IDs")
+    credential = agent_identity(request)
+    allowed_types = credential.types_for("read") if credential is not None else MEDIA_TYPES
+    return repo.get_item_summaries(item_ids, allowed_media_types=allowed_types)
+
 
 @app.get("/api/items/search", response_model=List[MediaItem])
 def search_items(query: str, repo: ItemRepository = Depends(get_item_repository), request: Request = None):

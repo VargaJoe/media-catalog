@@ -1,4 +1,9 @@
-# VargaJoe Media Catalog Skin (VMCS) v1
+# VargaJoe Media Catalog Skin (VMCS)
+
+Use [VMCS v2](vmcs-v2.md) for a composable shelf, interactive package preview
+and display controls. The original template format below is still supported.
+
+## VMCS v1
 
 A `.vmcs` file is a portable ZIP package. A skin author chooses a shelf template,
 orders card fields, groups the quick view, picks an independent item sheet
@@ -8,7 +13,7 @@ the quick view when the author allows it. One skin works across media types.
 ## Try a skin
 
 1. Run `npm run build:skins`. The output in `.build/skin-packages/` contains
-   Borostyán, Pulzár and portable copies of all four bundled skins.
+   Borostyán, Pulzár, Pulzár II, Fólió and portable copies of all four bundled skins.
 2. Open **Beállítások → Megjelenés → Skin betöltése…** and choose
    `vmcs-amber.vmcs`. Review the author, version, ID, sample cards and any
    replacement warning. The sample uses fictional titles. The optional
@@ -185,7 +190,7 @@ external resources and HTML templates are unsupported.
 - The library allows 24 installed skins and up to 4 MiB of serialized ASCII
   data including Base64 overhead, subject to available storage. A failed
   write leaves the previous package intact. A damaged library opens read-only.
-  Invalid packages are skipped on startup. A missing selection falls back
+  Invalid packages are skipped on startup and put the library into read-only mode. A missing selection falls back
   to Borítópolc.
 
 ## Verification and evolution

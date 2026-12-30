@@ -4,7 +4,7 @@ from typing import Any, Collection, List, Optional, Dict
 import json
 import re
 import uuid
-from sqlalchemy import create_engine, event, or_, text
+from sqlalchemy import bindparam, create_engine, event, or_, text
 from sqlalchemy.orm import sessionmaker, Session
 
 from domain.models import CoverListConflict, MediaItem, MediaItemCreate, MediaItemUpdate, TYPE_METADATA_MODELS
@@ -324,6 +324,41 @@ class SQLiteItemRepository(GameLibraryMixin, ItemRepository):
                 query = query.filter(MediaItemModel.media_type == media_type)
             models = query.all()
             return [self._model_to_domain(model) for model in models]
+
+    def get_item_summaries(self, item_ids: List[int], *,
+                           allowed_media_types: Collection[str]) -> List[Dict[str, Any]]:
+        """Read only the fields used on shelf cards, in one catalog snapshot."""
+        query = text("""
+            SELECT i.id, COALESCE(NULLIF(i.media_type, ''), 'book') AS media_type,
+                   i.pages, i.issue_no, m.meta_key, m.meta_value
+            FROM media_items i
+            LEFT JOIN item_metadata m ON m.item_id = i.id AND (
+                (i.media_type = 'movie' AND m.meta_key = 'runtime') OR
+                (i.media_type = 'music' AND m.meta_key = 'track_count') OR
+                (i.media_type = 'game' AND m.meta_key = 'platform') OR
+                (i.media_type = 'board_game' AND m.meta_key IN ('min_players', 'max_players'))
+            )
+            WHERE i.id IN :ids AND COALESCE(NULLIF(i.media_type, ''), 'book') IN :types
+            ORDER BY i.id, m.id
+        """).bindparams(bindparam("ids", expanding=True), bindparam("types", expanding=True))
+        summaries = {}
+        with self._get_db() as db:
+            rows = db.execute(query, {"ids": item_ids, "types": list(allowed_media_types)})
+            for item_id, media_type, pages, issue_no, key, value in rows:
+                summary = summaries.setdefault(item_id, {"id": item_id, "media_type": media_type})
+                if media_type == "book":
+                    key, value = "pages", pages
+                elif media_type == "comic":
+                    key, value = "issue_no", issue_no
+                if value is None:
+                    continue
+                value = str(value).strip()
+                if key in ("issue_no", "platform"):
+                    if value:
+                        summary[key] = value
+                elif re.fullmatch(r"[0-9]{1,19}", value):
+                    summary[key] = int(value)
+        return [summaries[item_id] for item_id in item_ids if item_id in summaries]
 
     def get_creator_summary(self) -> Dict[int, str]:
         """Read credits and type-specific fallbacks in one catalog snapshot."""

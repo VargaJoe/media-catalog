@@ -15,6 +15,7 @@ class LayoutManager {
     init() {
         let saved;
         try { saved = localStorage.getItem('libraryLayout'); } catch { /* Read-only browser. */ }
+        if (this.library.selected) saved = this.library.selected;
         // A stored package may still be loading when the launcher initializes.
         this.loadLayout(this.availableLayouts[saved] ? saved : 'dense-v1', this.ready);
     }
@@ -38,19 +39,26 @@ class LayoutManager {
         if (oldLink) oldLink.replaceWith(link);
         else document.head.appendChild(link);
         this.currentLayout = id;
-        if (persist) {
+        if (persist && layout.format !== 2) {
             try { localStorage.setItem('libraryLayout', id); } catch { /* Still usable for this visit. */ }
         }
         const body = document.body;
         body.dataset.layout = layout.base;
         body.dataset.skin = id;
         body.dataset.sheet = layout.details.template;
-        body.classList.toggle('skin-has-extra',layout.library.card.includes('extra'));
+        const flow = layout.format === 2;
+        body.classList.toggle('skin-has-extra',!flow && layout.library.card.includes('extra'));
+        body.classList.toggle('skin-flow',flow);
+        body.dataset.tabStyle = layout.details.tabs || '';
+        body.dataset.fieldStyle = layout.details.fieldStyle || '';
+        body.style.setProperty('--sheet-cover',(layout.details.heroCoverWidth || 158)+'px');
+        body.style.setProperty('--quick-cover',(layout.quickConfig?.header?.coverWidth || 100)+'px');
         const style = document.getElementById('skin-tokens') || document.createElement('style');
         style.id = 'skin-tokens';
         const variables = palette => Object.entries(palette).map(([k,v]) => '--catalog-'+k+':'+v+';').join('');
         const selector = 'body[data-layout][data-skin]';
-        const {light,dark} = layout.palette;
+        const light = flow ? SkinFlow.readable(layout.palette.light) : layout.palette.light;
+        const dark = flow ? SkinFlow.readable(layout.palette.dark) : layout.palette.dark;
         const {radius,gap,minCardWidth} = layout.library;
         // Only parsed colors, bounded numbers and locally encoded PNGs enter these rules.
         style.textContent = `
@@ -65,7 +73,7 @@ class LayoutManager {
             ${selector} #books-list .books-grid {
                 ${gap == null ? '' : 'gap:'+gap+'px;'}
                 ${minCardWidth == null ? '' : 'grid-template-columns:repeat(auto-fill,minmax(min(100%,'+minCardWidth+'px),1fr));'}
-                ${layout.background ? 'background-image:url("'+layout.background+'");background-size:cover;' : ''}
+                ${!flow && layout.background ? 'background-image:url("'+layout.background+'");background-size:cover;' : ''}
             }`;
         if (!style.isConnected) document.head.appendChild(style);
         const select = document.getElementById('layout-selector');
@@ -81,7 +89,17 @@ class LayoutManager {
             const label = layout.builtin ? layout.name : layout.name+' · '+layout.author;
             dropdown.add(new Option(label,id,false,id === this.currentLayout));
         }
-        dropdown.onchange = () => this.loadLayout(dropdown.value);
+        dropdown.onchange = async () => {
+            const id = dropdown.value;
+            dropdown.disabled = true;
+            try {
+                if (this.library.selected || this.availableLayouts[id].format === 2) await this.library.select(id);
+                this.loadLayout(id);
+            } catch (error) {
+                dropdown.value = this.currentLayout;
+                document.getElementById('skin-status').textContent = error.message;
+            } finally { dropdown.disabled = false; }
+        };
     }
 }
 

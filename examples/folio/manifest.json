@@ -1,0 +1,10 @@
+{
+  "format": 2,
+  "id": "vmcs-folio",
+  "name": "Fólió",
+  "version": "1.0.0",
+  "author": "Cody",
+  "description": "Borító, cím és lelőhely. A papírszínű polc sötét módban mélyzöldre vált.",
+  "requires": ["card.flow/1", "quick.sections/1"],
+  "optional": ["sheet.style/1"]
+}

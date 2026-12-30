@@ -1,0 +1,206 @@
+{
+  "manifest.json": {
+    "format": 2,
+    "id": "vmcs-pulsar-next",
+    "name": "Pulzár II",
+    "version": "2.0.0",
+    "author": "Cody",
+    "description": "Éjszakai polc nagy borítókkal, értékeléssel és választható gyorsnézettel.",
+    "requires": [
+      "card.flow/1",
+      "background.shelf/1",
+      "quick.sections/1"
+    ],
+    "optional": [
+      "summary.byType/1",
+      "sheet.style/1"
+    ]
+  },
+  "appearance.json": {
+    "palette": "fixed",
+    "background": {
+      "asset": "assets/background.png",
+      "scope": "shelf",
+      "fit": "cover",
+      "anchor": "center",
+      "shade": 38
+    },
+    "card": {
+      "surface": "surface",
+      "opacity": 90,
+      "border": "border",
+      "radius": 18,
+      "padding": 16
+    },
+    "text": {
+      "title": {
+        "family": "sans",
+        "size": 22,
+        "weight": 700
+      },
+      "body": {
+        "family": "sans",
+        "size": 15,
+        "weight": 400
+      },
+      "eyebrow": {
+        "family": "mono",
+        "size": 12,
+        "weight": 600
+      }
+    },
+    "customizable": [
+      "card.opacity",
+      "cover.width",
+      "rating.visible"
+    ]
+  },
+  "layouts/library.json": {
+    "grid": {
+      "gap": 24,
+      "columns": [
+        {
+          "from": 0,
+          "count": 1
+        },
+        {
+          "from": 720,
+          "count": 2
+        },
+        {
+          "from": 1120,
+          "count": 3
+        },
+        {
+          "from": 1560,
+          "count": 4
+        }
+      ]
+    },
+    "card": {
+      "layout": {
+        "row": [
+          {
+            "cover": {
+              "width": 128,
+              "fit": "contain",
+              "radius": 9,
+              "control": {
+                "min": 88,
+                "max": 160,
+                "step": 4
+              }
+            }
+          },
+          {
+            "stack": [
+              {
+                "row": [
+                  {
+                    "badge": "mediaType"
+                  },
+                  {
+                    "marker": "owned"
+                  }
+                ]
+              },
+              {
+                "field": "title",
+                "style": "title",
+                "lines": 2
+              },
+              {
+                "field": "creator",
+                "style": "muted",
+                "lines": 1
+              },
+              {
+                "row": [
+                  {
+                    "field": "publication_year"
+                  },
+                  {
+                    "field": "genre"
+                  }
+                ],
+                "separator": "dot"
+              },
+              {
+                "byType": {
+                  "movie": "runtime",
+                  "book": "pages",
+                  "comic": "issue_no",
+                  "music": "track_count",
+                  "game": "platform",
+                  "board_game": "players"
+                },
+                "fallback": "format",
+                "style": "accent"
+              },
+              {
+                "field": "rating",
+                "style": "score"
+              }
+            ]
+          }
+        ]
+      },
+      "compact": {
+        "below": 368,
+        "coverWidth": 94,
+        "titleSize": 18
+      }
+    }
+  },
+  "layouts/quickview.json": {
+    "customizable": true,
+    "header": {
+      "coverWidth": 88,
+      "fields": [
+        "mediaType",
+        "title",
+        "creator"
+      ]
+    },
+    "sections": [
+      {
+        "id": "tonight",
+        "title": "Ma estére",
+        "fields": [
+          "genre",
+          "rating",
+          "tags",
+          "language"
+        ],
+        "style": "facts"
+      },
+      {
+        "id": "story",
+        "title": "Röviden",
+        "fields": [
+          "plot",
+          "notes"
+        ],
+        "style": "prose"
+      },
+      {
+        "id": "access",
+        "title": "Hol találom?",
+        "fields": [
+          "location",
+          "format",
+          "acquisition_source"
+        ],
+        "style": "rows"
+      },
+      "type",
+      "links"
+    ]
+  },
+  "layouts/details.json": {
+    "template": "columns",
+    "heroCoverWidth": 144,
+    "fieldStyle": "ruled",
+    "tabs": "underline"
+  }
+}

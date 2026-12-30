@@ -1,0 +1,39 @@
+{
+  "palette": "fixed",
+  "background": {
+    "asset": "assets/background.png",
+    "scope": "shelf",
+    "fit": "cover",
+    "anchor": "center",
+    "shade": 38
+  },
+  "card": {
+    "surface": "surface",
+    "opacity": 90,
+    "border": "border",
+    "radius": 18,
+    "padding": 16
+  },
+  "text": {
+    "title": {
+      "family": "sans",
+      "size": 22,
+      "weight": 700
+    },
+    "body": {
+      "family": "sans",
+      "size": 15,
+      "weight": 400
+    },
+    "eyebrow": {
+      "family": "mono",
+      "size": 12,
+      "weight": 600
+    }
+  },
+  "customizable": [
+    "card.opacity",
+    "cover.width",
+    "rating.visible"
+  ]
+}

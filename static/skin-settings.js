@@ -1,7 +1,7 @@
 (function (root) {
     'use strict';
     const $ = id => document.getElementById('skin-'+id);
-    const templates = {grid:'Borítórács',list:'Lista',expanded:'Bővített lista',collection:'Kártyák'};
+    const templates = {flow:'Összeállított polc',grid:'Borítórács',list:'Lista',expanded:'Bővített lista',collection:'Kártyák'};
     const sheets = {cover:'borítós',rows:'soros',columns:'oszlopos',cards:'kártyás'};
     const describe = skin => skin.author+' · '+skin.version+' · '+skin.id;
 
@@ -11,10 +11,15 @@
         const file = $('file');
         if (library.bridge?.android !== true) file.accept = '.vmcs';
         $('settings').hidden = false;
-        let candidate, busy = false;
+        let candidate, draft, busy = false;
+        const supported = () => !!root.app?.summaries?.enabled;
         const report = text => { $('status').textContent = text; };
         function closeReview() {
             candidate = null;
+            draft = undefined;
+            $('try').replaceChildren();
+            $('try').hidden = true;
+            $('personal').hidden = manager.active.format !== 2;
             $('review').hidden = true;
             $('preview').removeAttribute('src');
         }
@@ -24,6 +29,15 @@
             $('author').textContent = (skin.builtin ? 'Gyári' : 'Telepített') + ' · ' + describe(skin);
             $('description').textContent = skin.description;
             $('remove').hidden = skin.builtin;
+            $('personal').replaceChildren();
+            if (skin.format === 2) {
+                SkinInspector.bind($('personal'),skin,library.display(skin.id),supported(),value=>run(async()=>{
+                    if (manager.active !== skin) return;
+                    await library.saveDisplay(skin.id,value);
+                    manager.loadLayout(skin.id);
+                    report('A megjelenés mentve.');
+                }));
+            }
             $('fixed-palette').hidden = skin.palette.light !== skin.palette.dark;
             $('swatches').replaceChildren();
             for (const token of ['primary','soft','text','surface']) {
@@ -53,6 +67,32 @@
             $('preview').hidden = !skin.preview;
             if (skin.preview) $('preview').src = skin.preview;
             const sample = $('sample');
+            if (skin.requires?.includes('summary.byType/1') && !supported()) {
+                throw new Error('Ez a skin típusspecifikus adatokat igényel. Nyiss meg egy ezt támogató katalógust a telepítéshez.');
+            }
+            const impact = library.impact(candidate);
+            sample.hidden = skin.format === 2;
+            $('personal').hidden = true;
+            if (skin.format === 2) {
+                draft = SkinInspector.bind($('try'),skin,impact.display,supported());
+            } else previewLegacy(skin,sample);
+            const replacement = previous
+                ? 'A telepítés lecseréli ezt a skint: '+previous.name+' ('+previous.version+').'
+                : 'Új skin telepítése erre az eszközre.';
+            const retained = previous && skin.format === 2
+                ? ' Megmaradó egyéni beállítások: '+Object.keys(impact.display).length+
+                    (impact.quick ? ' és a gyorsnézet.' : '.') : '';
+            const missing = [...(skin.omissions || [])];
+            if (skin.optional?.includes('summary.byType/1') && !supported()) missing.push('summary.byType/1');
+            $('impact').textContent = 'VMCS '+skin.format+' · '+templates[skin.library.template]+' · '+
+                sheets[skin.details.template]+' adatlap · '+(skin.customizable ? 'állítható' : 'rögzített')+
+                ' gyorsnézet. '+replacement+retained+' Skintár telepítés után: '+Math.ceil(impact.bytes/1024)+
+                ' / 4096 KiB.'+(missing.length ? ' Kihagyott képességek: '+missing.join(', ') : '');
+            $('apply').textContent = previous ? 'Csere és használat' : 'Telepítés és használat';
+            $('review').hidden = false;
+            $('review').scrollIntoView({block:'nearest'});
+        }
+        function previewLegacy(skin,sample) {
             const palette = skin.palette.light;
             sample.replaceChildren();
             sample.style.backgroundColor = palette.bg;
@@ -77,14 +117,6 @@
                 }
                 sample.append(card);
             }
-            const impact = previous
-                ? 'A telepítés lecseréli ezt a skint: '+previous.name+' ('+previous.version+').'
-                : 'Új skin telepítése erre az eszközre.';
-            $('impact').textContent = templates[skin.library.template]+' · '+sheets[skin.details.template]+
-                ' adatlap · '+(skin.customizable ? 'állítható' : 'rögzített')+' gyorsnézet. '+impact;
-            $('apply').textContent = previous ? 'Csere és használat' : 'Telepítés és használat';
-            $('review').hidden = false;
-            $('review').scrollIntoView({block:'nearest'});
         }
         $('import').onclick = () => file.click();
         file.onchange = () => run(async () => {
@@ -99,7 +131,7 @@
         $('apply').onclick = () => run(async () => {
             if (!candidate) return;
             const {skin} = candidate;
-            await library.install(candidate);
+            await library.install(candidate,draft);
             manager.updateLayoutDropdown();
             manager.loadLayout(skin.id);
             report('Aktív skin: '+skin.name);

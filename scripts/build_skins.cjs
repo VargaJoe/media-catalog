@@ -7,11 +7,12 @@ const presets = require('../static/skin-presets.js');
 const root = path.resolve(__dirname,'..');
 const example = path.join(root,'examples/amber');
 const pulsar = path.join(root,'examples/pulsar');
+const pulsarNext = path.join(root,'examples/pulsar-next');
+const folio = path.join(root,'examples/folio');
 
 function readFolder(folder) {
     const files = new Map();
-    for (const name of ['manifest.json','theme.css','layouts/library.json','layouts/details.json',
-        'layouts/quickview.json','preview.png','assets/background.png']) {
+    for (const name of format.packageFiles) {
         const file = path.join(folder,name);
         if (fs.existsSync(file)) files.set(name,new Uint8Array(fs.readFileSync(file)));
     }
@@ -24,7 +25,9 @@ function build(folder,output) {
             ...source.manifest,id:'vmcs-copy-'+source.manifest.id,name:source.manifest.name+' – másolat'
         }})),
         readFolder(example),
-        readFolder(pulsar)
+        readFolder(pulsar),
+        readFolder(pulsarNext),
+        readFolder(folio)
     ];
     for (const files of packages) {
         const skin = format.compile(files);
@@ -36,4 +39,4 @@ function build(folder,output) {
     }
 }
 if (require.main === module) build(process.argv[2],process.argv[3] || path.join(root,'.build/skin-packages'));
-module.exports = {readFolder,example,pulsar};
+module.exports = {readFolder,example,pulsar,pulsarNext,folio};

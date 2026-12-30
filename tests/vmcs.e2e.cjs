@@ -11,11 +11,12 @@ const presets = require('../static/skin-presets.js');
 const root = path.resolve(__dirname,'..');
 const pause = ms => new Promise(resolve=>setTimeout(resolve,ms));
 
-async function run() {
+async function run(scenario) {
     let server, browser;
     try {
         const password = process.env.VMCS_PREVIEW_PASSWORD || 'e2e-test-password';
-        let url;
+        let url, fixtureToken;
+        if (scenario && process.env.VMCS_PREVIEW_PASSWORD) throw new Error("Requires a disposable fixture");
         if (process.env.VMCS_PREVIEW_PASSWORD) {
             url = 'http://127.0.0.1:18763/';
             assert.equal((await (await fetch(url+'api/server-info')).json()).server_name,'Polc – helyi mintakatalógus');
@@ -39,9 +40,12 @@ async function run() {
             const login = await fetch(url+'api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
                 body:JSON.stringify({password,client:'native'})});
             const {token} = await login.json();
-            const create = await fetch(url+'api/items',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
-                body:JSON.stringify({title:'Mintajáték',media_type:'game',rating:8,notes:'Kaland',publisher:'Mintakiadó',publication_year:2024})});
-            assert.ok(create.ok);
+            fixtureToken = token;
+            if (!scenario) {
+                const create = await fetch(url+'api/items',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+                    body:JSON.stringify({title:'Mintajáték',media_type:'game',rating:8,notes:'Kaland',publisher:'Mintakiadó',publication_year:2024})});
+                assert.ok(create.ok);
+            }
         }
         browser = await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true,ignoreDefaultArgs:['--hide-scrollbars']});
         const page = await browser.newPage({viewport:{width:1440,height:900}});
@@ -81,6 +85,11 @@ async function run() {
             const file = await event;
             return fs.readFileSync(await file.path());
         };
+        if (scenario) {
+            await scenario({page,url,fixtureToken,login,go,layout,upload,download,capture});
+            assert.deepEqual(errors,[]);
+            return;
+        }
         await login();
         await go('settings');
         const fork = format.compile(await archive.read(await download()));
@@ -165,4 +174,5 @@ async function run() {
         await browser?.close();
     }
 }
-run().catch(error=>{console.error(error);process.exitCode=1;});
+module.exports = run;
+if (require.main === module) run().catch(error=>{console.error(error);process.exitCode=1;});

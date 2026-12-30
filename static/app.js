@@ -22,7 +22,7 @@ const API_BASE = '/api';
 // Older cached HTML may load the new app alongside incompatible scripts.
 // Retry once at startup, before login or any editable draft can be opened.
 if (window.MEDIA_CATALOG_CLIENT?.platform === 'web' && window.document?.currentScript &&
-    (!window.SkinLibrary || !window.SkinFormat || !window.SkinArchive || !window.SkinPresets ||
+    (!window.SkinFlow || !window.SkinLibrary || !window.SkinFormat || !window.SkinArchive || !window.SkinPresets ||
      !window.ItemRows?.list || !window.ItemDetails?.bindSectionPicker || !window.QuickView ||
      typeof layoutManager === 'undefined' || !layoutManager.library)) {
     const url = new URL(window.location.href);
@@ -96,12 +96,22 @@ class App {
         window.addEventListener('hashchange', () => this.handleRouteChange());
         window.addEventListener('catalog-layout-change', () => {
             if (this.currentPage !== 'library') return;
+            const host = document.querySelector('.library-content');
+            if (host && this.repaintFlow) {
+                host.style.background = '';
+                for (const key of Array.from(host.style)) {
+                    if (key.startsWith('--flow-') || key.startsWith('--catalog-')) host.style.removeProperty(key);
+                }
+                this.repaintFlow = null;
+            }
             this.displayBooks();
             if (this.selectedBook) {
                 this.updateDetailPanel(this.selectedBook);
                 this.loadBookAuthors(this.selectedBook.id);
             }
         });
+        window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change',()=>this.repaintFlow?.());
+        document.getElementById('appearance-selector')?.addEventListener('change',()=>this.repaintFlow?.());
         window.addEventListener('quick-view-change', () => {
             if (this.currentPage === 'library' && this.selectedBook) {
                 this.updateDetailPanel(this.selectedBook);
@@ -160,6 +170,7 @@ class App {
         const renderRevision = this.renderRevision = (this.renderRevision || 0) + 1;
         this.catalogReturn = null;
         this.currentPage = page;
+        this.repaintFlow = null;
         if (page !== 'library') this.selectedBook = null;
         document.body.classList.remove('catalog-panel-open');
         const shellHeader = document.getElementById('catalog-header'); if (shellHeader) shellHeader.inert = false;
@@ -319,6 +330,8 @@ class App {
     }
 
     renderDetailPanel(book) {
+        const skin = layoutManager.active;
+        const header = skin?.quickConfig?.header;
         const renderBlock = block => {
             if (block === 'type') {
                 return this.renderTypeMetadataDetails(book.media_type, book.type_metadata || {}) +
@@ -331,7 +344,8 @@ class App {
             }
             const [heading, keys] = block;
             const entries = keys.split(' ').map(key => [key,book[key]]);
-            return window.ItemDetails.previewFields(entries, heading, book.media_type);
+            const html = window.ItemDetails.previewFields(entries, heading, book.media_type);
+            return skin?.format === 2 ? window.SkinFlow.section(skin,block,html) : html;
         };
         const layouts = layoutManager.getAvailableLayouts();
         const blocks = window.QuickView?.blocks() ?? layouts[layoutManager.getCurrentLayout()]?.quickView ?? layouts['dense-v1']?.quickView;
@@ -339,18 +353,22 @@ class App {
             return '<p role="alert">A gyorsnézet nem töltődött be. Frissítsd az oldalt.</p>';
         }
 
+        const fields = {
+            creator:'<div id="book-authors-section-panel" class="book-authors-section book-authors-readonly"></div>',
+            mediaType:'<span class="media-type-badge">'+this.getMediaTypeLabel(book.media_type)+'</span>',
+            title:'<h2 class="detail-panel-title">'+this.escapeHtml(book.title || 'Cím nélkül')+'</h2>'
+        };
         return `
             <div class="detail-panel-scroll">
                 <div class="book-detail-panel">
                     <div class="book-infobox">
                         <div class="book-cover-section">${this.renderBookCover(book)}</div>
                         <div class="book-info-section">
-                            <div id="book-authors-section-panel" class="book-authors-section book-authors-readonly"></div>
+                            ${header ? header.fields.map(key=>fields[key]).join('') : fields.creator}
                             <button type="button" class="btn-close-panel" onclick="app.backToLibrary()" aria-label="Gyorsnézet bezárása">×</button>
-                            <span class="media-type-badge">${this.getMediaTypeLabel(book.media_type)}</span>
-                            <h2 class="detail-panel-title">${this.escapeHtml(book.title)}</h2>
-                            ${book.subtitle ? `<p class="subtitle">${this.escapeHtml(book.subtitle)}</p>` : ''}
-                            <div class="book-id ${book.collection_status !== false ? 'in-collection' : 'not-in-collection'}">
+                            ${header ? '' : fields.mediaType+fields.title}
+                            ${!header && book.subtitle ? `<p class="subtitle">${this.escapeHtml(book.subtitle)}</p>` : ''}
+                            <div ${header ? 'hidden' : ''} class="book-id ${book.collection_status !== false ? 'in-collection' : 'not-in-collection'}">
                                 Tétel #${Number(book.id)}${book.legacy_index != null ? ` · Eredeti sorszám: ${this.escapeHtml(book.legacy_index)}` : ''}
                             </div>
                         </div>
@@ -696,6 +714,14 @@ class App {
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const books = await response.json();
             if (!current()) return;
+            if (window.SkinFlow) {
+                const supported = response.headers?.get('X-Catalog-Features')?.split(/[, ]+/).includes('summary.byType/1');
+                this.summaries = new window.SkinFlow.Summaries(!!supported,async ids => {
+                    const result = await catalogClient.fetch(API_BASE+'/item-summaries?ids='+ids.join(','),
+                        {background:true,timeout:8000});
+                    return result.ok ? result.json() : [];
+                });
+            }
             this.creatorState = creators.state;
             for (const book of books) book.creator = creators.names?.get(book.id);
             this.books = books;
@@ -826,8 +852,13 @@ class App {
             return;
         }
 
+        const skin = typeof layoutManager !== 'undefined' && layoutManager.active;
+        const flow = skin?.format === 2;
+        const display = flow && layoutManager.library.display(skin.id);
         const cardOrder = typeof layoutManager !== 'undefined' && layoutManager.active?.library.card;
         const booksHtml = page.items.map(book => {
+            if (flow) return window.SkinFlow.card(skin,book,this.renderBookCoverSmall(book),display,
+                this.summaries?.records.get(book.id)?.value);
             const creator = window.CatalogView.creator(book);
             const inCollection = book.collection_status !== false;
             const collectionMarker = `<span class="collection-marker ${inCollection ? 'in-collection' : 'not-in-collection'}" aria-label="${inCollection ? 'Saját példány' : 'Nincs meg'}">${inCollection ? '✓' : '−'}</span>`;
@@ -863,7 +894,26 @@ class App {
                 </select>
                 <button type="button" class="btn" aria-label="Következő oldal" onclick="app.goToLibraryPage(${page.current + 1})" ${page.current === page.pages ? 'disabled' : ''}>→</button>
             </nav>`;
-        container.innerHTML = `${pager('top')}<div class="books-grid">${booksHtml}</div>${pager('bottom')}`;
+        const gridClass = flow ? 'flow-grid' : 'books-grid';
+        container.innerHTML = `${pager('top')}<div class="${gridClass}">${booksHtml}</div>${pager('bottom')}`;
+        if (flow) {
+            const grid = container.querySelector('.flow-grid');
+            const host = container.closest('.library-content');
+            host.style.background = '';
+            this.repaintFlow = window.SkinFlow.mount(host,grid,skin,display,id=>this.viewBook(id));
+            const choice = window.SkinFlow.findNode(skin.library.card.layout,'byType');
+            const summaries = this.summaries, generation = catalogClient.generation;
+            summaries?.fill(page.items,choice,grid,()=>this.summaries === summaries && generation === catalogClient.generation);
+            this.markFlowSelection(this.selectedBook?.id);
+        }
+    }
+
+    markFlowSelection(id) {
+        const previous = document.querySelector('#books-list [aria-current="true"]');
+        previous?.removeAttribute('aria-current');
+        const button = document.querySelector('[data-flow-id="'+Number(id)+'"]');
+        button?.setAttribute('aria-current','true');
+        return previous;
     }
 
     scrollLibraryToTop() {
@@ -898,6 +948,10 @@ class App {
 
             // Update detail panel content without re-rendering the whole page
             this.updateDetailPanel(book);
+            if (layoutManager.active?.format === 2) {
+                this.markFlowSelection(book.id);
+                if (!this.isMobileTimeline()) document.querySelector('.library-detail-panel .btn-close-panel')?.focus({preventScroll:true});
+            }
 
             // Load authors for this book
             await this.loadBookAuthors(bookId);
@@ -940,6 +994,7 @@ class App {
             detailPanel.classList.remove('open');
         }
         this.syncLibraryPanels();
+        if (layoutManager.active?.format === 2) this.markFlowSelection(null)?.focus({preventScroll:true});
         return true;
     }
 

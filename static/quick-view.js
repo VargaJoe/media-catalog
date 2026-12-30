@@ -31,11 +31,11 @@
         return {groups:[...order].filter(id => byId.has(id)).map(id => byId.get(id)), selected};
     }
 
-    function blocks({groups, selected}) {
+    function blocks({groups, selected}, keepIds = false) {
         const result = [];
         for (const group of groups) {
             const fields = group.keys.filter(key => selected.has(key));
-            if (fields.length) result.push(group.special ? group.id : [group.title, fields.join(' ')]);
+            if (fields.length) result.push(group.special ? group.id : [group.title, fields.join(' '), ...(keepIds ? [group.id] : [])]);
         }
         return result;
     }
@@ -64,7 +64,7 @@
     }
     const host = document.getElementById('quick-view-settings');
     let skin, state;
-    root.QuickView = {blocks: () => state && blocks(state)};
+    root.QuickView = {blocks: () => state && blocks(state,layoutManager.active?.format === 2)};
     if (!host) return;
 
     function element(parent, tag, text) {
@@ -85,7 +85,7 @@
         const list = host.querySelector('.quick-example');
         list.replaceChildren();
         let target;
-        for (const block of blocks(state)) {
+        for (const block of blocks(state,true)) {
             if (typeof block === 'string') {
                 const heading = element(list,'h5',specials[block]);
                 element(list,'p',example[block]);
@@ -95,7 +95,8 @@
                 const fields = keys.split(' ');
                 const entries = fields.map(key => [key,example[key]]);
                 const section = element(list,'section');
-                section.innerHTML = root.ItemDetails.previewFields(entries,title,'game');
+                const html = root.ItemDetails.previewFields(entries,title,'game');
+                section.innerHTML = root.SkinFlow.section(layoutManager.active,block,html);
                 const index = fields.indexOf(revealKey);
                 if (index >= 0) target = section.querySelectorAll('.preview-row')[index];
             }
@@ -122,7 +123,8 @@
         root.dispatchEvent(new CustomEvent('quick-view-change'));
         try {
             const library = layoutManager.library;
-            if (library.native) {
+            if (layoutManager.active.format === 2) await library.saveQuick(id,reset ? null : value);
+            else if (library.native) {
                 await library.change(data => {
                     if (reset) delete data.preferences[id];
                     else data.preferences[id] = value;
@@ -215,7 +217,8 @@
         if (!layoutManager.quickViewGroups || !root.ItemDetails?.fieldCaption) return;
         let saved;
         try {
-            saved = layoutManager.library?.native ? layoutManager.library.data.preferences[skin]
+            saved = layout.format === 2 ? layoutManager.library.quick(skin)
+                : layoutManager.library?.native ? layoutManager.library.data.preferences[skin]
                 : JSON.parse(localStorage.getItem(storageKey(skin)));
         } catch { /* Use skin defaults. */ }
         if (layout.customizable === false) {
@@ -230,6 +233,7 @@
             <h4 id="quick-view-title"></h4>
             <p class="settings-help">Válaszd ki és rendezd sorba a polcon megjelenő adatokat. A beállítás ezen az eszközön automatikusan mentődik. A teljes adatlap változatlan marad.</p>
             <div class="quick-actions"><button type="button" class="btn" data-quick-reset>Alapértékek visszaállítása</button><span role="status"></span></div>
+            <label class="flow-search">Mező keresése <input type="search" data-find-field placeholder="Például kiadás"></label>
             <div class="quick-grid">
                 <div class="quick-options"></div>
                 <aside aria-label="Gyorsnézet mintája">
@@ -238,9 +242,23 @@
                     <div class="quick-example"></div>
                 </aside>
             </div>`;
+        const search = host.querySelector('[data-find-field]');
+        search.oninput = () => {
+            const term = search.value.trim().toLocaleLowerCase('hu');
+            for (const row of host.querySelectorAll('.quick-group')) {
+                const details = row.querySelector('details');
+                row.hidden = !row.textContent.toLocaleLowerCase('hu').includes(term);
+                if (!details) continue;
+                details.open = !!term && !row.hidden;
+                for (const label of details.querySelectorAll('label')) {
+                    label.hidden = !label.textContent.toLocaleLowerCase('hu').includes(term);
+                }
+            }
+        };
         host.querySelector('h4').textContent = 'Gyorsnézet · ' + layout.name;
         host.querySelector('[data-quick-reset]').onclick = () => {
             state = model(layoutManager.quickViewGroups,layout.quickView);
+            search.value = '';
             renderGroups();
             save({reset:true});
         };
