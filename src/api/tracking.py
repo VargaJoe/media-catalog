@@ -26,8 +26,12 @@ Search = Annotated[str, Query(max_length=300)]
 def create_tracking_router(item_repository_dependency):
     router = APIRouter(prefix='/api/tracking', tags=['Personal tracking'])
 
-    def repository(items=Depends(item_repository_dependency)):
+    def full_repository(items=Depends(item_repository_dependency)):
         return SQLiteTrackingRepository(items.db_path)
+
+    def repository(visibility: Literal['all', 'normal', 'private'] = 'all',
+                   items=Depends(item_repository_dependency)):
+        return SQLiteTrackingRepository(items.db_path, visibility=visibility)
 
     def run(function, *args, **kwargs):
         try:
@@ -38,7 +42,7 @@ def create_tracking_router(item_repository_dependency):
             raise HTTPException(422, str(error)) from error
 
     @router.get('/info')
-    def tracking_info(repo=Depends(repository)):
+    def tracking_info(repo=Depends(full_repository)):
         return run(repo.info)
 
     @router.get('/targets')
@@ -116,14 +120,14 @@ def create_tracking_router(item_repository_dependency):
         return run(repo.collections, 'group', group_id, limit, offset)
 
     @router.get('/export')
-    def tracking_export(repo=Depends(repository)):
+    def tracking_export(repo=Depends(full_repository)):
         response = JSONResponse(run(repo.export))
         response.headers['Content-Disposition'] = 'attachment; filename="personal-tracking.json"'
         return response
 
     @router.post('/commands', openapi_extra={'requestBody': {'required': True, 'content': {
         'application/json': {'schema': TrackingCommand.model_json_schema()}}}})
-    async def tracking_command(request: Request, repo=Depends(repository)):
+    async def tracking_command(request: Request, repo=Depends(full_repository)):
         body = bytearray()
         async for part in request.stream():
             body.extend(part)

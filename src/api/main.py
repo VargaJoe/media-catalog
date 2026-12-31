@@ -17,6 +17,7 @@ from api.agent_auth import (AgentAuth, agent_identity, require_agent_media_type,
 from api.book_photo import create_photo_router
 from api.game_library import create_game_library_router, game_operation
 from api.cover_assets import create_cover_router
+from api.shelf import create_shelf_router
 from domain.game_library import GameConflict
 from api.clz_uploads import CLZCoverUploads, receive_cover_batch, upload_owner
 
@@ -136,6 +137,8 @@ app.state.cover_list_guard = 1
 from api.tracking import create_tracking_router
 app.include_router(create_tracking_router(get_item_repository))
 app.state.personal_tracking = 1
+app.include_router(create_shelf_router(get_item_repository))
+app.state.shelf_tools = 1
 app.state.creator_summary = 1
 
 def get_person_repository() -> PersonRepository:

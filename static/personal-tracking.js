@@ -65,8 +65,21 @@
     function bind(container,handlers) {
         container.addEventListener('click',event=>{const el=event.target.closest('[data-personal]');if(!el||!container.contains(el))return;const handler=handlers[el.dataset.personal];if(handler){event.preventDefault();handler(el,event);}});
     }
+    const shelfMode = () => root.catalogClient.info?.shelf_tools===1 ? root.ShelfTools?.mode() || 'normal' : null;
+    let lastScope;
+    function resetPersonalScope() {
+        const scope = root.catalogClient.generation+'-'+shelfMode();
+        if (scope===lastScope) return;
+        lastScope=scope;
+        for (const state of Object.values(pageState)) {
+            state.q='';state.offset=0;
+            if ('target_id' in state) {state.target_id='';state.target_label='';}
+        }
+    }
     async function read(path,valid) {
-        const response=await root.catalogClient.fetch('/api/tracking/'+path);check(valid);
+        const mode=shelfMode();
+        const suffix=mode && path!=='info' ? (path.includes('?')?'&':'?')+'visibility='+mode : '';
+        const response=await root.catalogClient.fetch('/api/tracking/'+path+suffix);check(valid);
         const unsupported=path.startsWith('collections')?'Ez a szerver még nem támogatja a gyűjtemények közös nézetét. Frissítsd a katalógusmotort, majd próbáld újra.':path.startsWith('series-preview')?'Ez a szerver még nem támogatja a meglévő sorozatok összekötését. Frissítsd a katalógusmotort, majd próbáld újra.':'Ez a szerver még nem támogatja a személyes követést. Frissítsd a katalógusmotort, majd próbáld újra.';
         if((path==='info'||path.startsWith('collections')||/^series-preview(?:\?|$)/.test(path))&&(response.status===404||response.status===405))throw new Error(unsupported);
         let data;try{data=await response.json();}catch {check(valid);throw new Error('A szerver válasza nem olvasható.');}check(valid);
@@ -224,9 +237,12 @@
     }
     const methods={
         renderPersonalPage(page) {
+            resetPersonalScope();
+            const groups = page==='collections' && root.catalogClient.info?.shelf_tools===1
+                ? '<button class="btn" type="button" onclick="app.openDynamicGroups()">Dinamikus csoportok</button>' : '';
             const names={history:['Előzmények','Minden alkalom a saját dátumával, a korábbi folyamatok megőrzésével.'],progress:['Haladás','Folytasd a használatot, vagy indíts külön új folyamatot.'],collections:['Gyűjtemények','Sorozatok és saját listák közös helyen, saját sorrenddel és megjegyzésekkel. A korábbi sorozatmezőket a „Meglévő sorozatok összekötése” gombbal nézheted át és kapcsolhatod össze.']};
-            const scope=pageState[page].target_id?`<div class="personal-notice">Tartalom: <strong>${escape(pageState[page].target_label)}</strong> ${button('Összes tartalom','clear-target')}</div>`:'';
-            return `<section class="whole-page personal-page"><header class="whole-heading"><div><h2>${names[page][0]}</h2><p>${names[page][1]}</p></div><div class="whole-actions">${page==='collections'?button('+ Új lista','new-list')+button('+ Új sorozat','new-group')+button('Meglévő sorozatok összekötése','legacy-series')+button('Sorozatok kezelése','groups'):button('+ Gyors rögzítés','quick')}</div></header>${scope}${filters(page)}<div id="personal-notices" aria-live="polite"></div><div id="personal-content">${empty('Betöltés…')}</div><div id="personal-pagination" class="whole-actions"></div></section>`;
+            const scope=pageState[page].target_id?`<div class="personal-notice">Tartalom: <strong id="personal-target-label">${shelfMode()?'Kiválasztott tétel':escape(pageState[page].target_label)}</strong> ${button('Összes tartalom','clear-target')}</div>`:'';
+            return `<section class="whole-page personal-page"><header class="whole-heading"><div><h2>${names[page][0]}</h2><p>${names[page][1]}</p></div><div class="whole-actions">${this.shelfModeAction?.()||''}${groups}${page==='collections'?button('+ Új lista','new-list')+button('+ Új sorozat','new-group')+button('Meglévő sorozatok összekötése','legacy-series')+button('Sorozatok kezelése','groups'):button('+ Gyors rögzítés','quick')}</div></header>${scope}${filters(page)}<div id="personal-notices" aria-live="polite"></div><div id="personal-content">${empty('Betöltés…')}</div><div id="personal-pagination" class="whole-actions"></div></section>`;
         },
         async loadPersonalPage() {
             app=this;const page=this.currentPage,state=pageState[page];if(!state)return;
@@ -238,6 +254,8 @@
                 const query=new URLSearchParams({limit:'30',offset:String(state.offset)});for(const [key,value]of Object.entries(state))if(key!=='offset'&&key!=='target_label'&&value)query.set(key,value);
                 const data=await read(page+'?'+query,valid);check(valid);
                 const rows=dataItems(data);this.personalRows=rows;
+                const label=document.getElementById('personal-target-label');
+                if(label && rows[0]?.target) label.textContent=targetTitle(rows[0].target);
                 if(page==='history')container.innerHTML=rows.length?rows.map(row=>entryRow(row,row.target)).join(''):empty('Nincs a szűrésnek megfelelő előzmény. A Gyors rögzítéssel korábbi vagy ismeretlen dátumú alkalmat is felvehetsz.');
                 if(page==='progress')container.innerHTML=rows.length?rows.map(row=>cycleCard(row,row.target)).join(''):empty('Nincs a szűrésnek megfelelő folyamat. Egy tartalom saját történeténél indíthatsz új folyamatot.');
                 if(page==='collections')container.innerHTML=rows.length?`<div class="personal-grid">${rows.map(collectionCard).join('')}</div>`:empty('Nincs a szűrésnek megfelelő gyűjtemény. Készíthetsz saját listát vagy sorozatot. A katalógus korábbi sorozatait a „Meglévő sorozatok összekötése” gombbal veheted fel, külön átnézés után.');
@@ -256,7 +274,7 @@
             });section.querySelector('#personal-filters').addEventListener('submit',event=>{event.preventDefault();for(const [key,value]of new FormData(event.currentTarget))state[key]=value;state.offset=0;this.loadPersonalPage();});}
         },
         personalItem(itemId) {app=this;openTarget(itemId,null,null,true);},
-        openPersonalTarget(page,target) {pageState[page].target_id=target.id;pageState[page].target_label=targetTitle(target);pageState[page].offset=0;pageState[page].q='';pageState[page].status='';return this.render(page);}
+        openPersonalTarget(page,target) {resetPersonalScope();pageState[page].target_id=target.id;pageState[page].target_label=targetTitle(target);pageState[page].offset=0;pageState[page].q='';pageState[page].status='';return this.render(page);}
     };
     Object.assign(App.prototype,methods);
     async function chooseTarget(title,onChoose) {
@@ -407,13 +425,13 @@
             const call=++version,valid=()=>el.personalValid()&&call===version;const box=el.querySelector('.personal-dialog-body');
             try {
                 const record=await read(kind+'s/'+encodeURIComponent(id)+'?limit=100&offset='+offset,valid);check(valid);const members=record.members||[],total=Number(record.total??members.length);el.querySelector('h2').textContent=record.name;
-                box.innerHTML=`<p>${escape(record.description||'')}${record.archived?' · Archivált':''}</p>${sourceContext(record.legacy_series_sources)}${isList&&record.kind==='goal'?`<p>${Number(record.completed||0)} / ${total} · Valaha teljesítve</p>`:''}<div class="whole-actions">${button('Adatok módosítása','edit')}${button('+ Tartalom','add')}${isList?button(record.archived?'Archiválás feloldása':'Archiválás','archive'):''}</div><ol class="personal-ordered" start="${offset+1}">${members.map((member,index)=>`<li class="personal-row"><div><strong>${escape(targetTitle(member.target))}</strong>${member.component_id?'<small>Részegység</small>':''}${sourceContext(member.legacy_series_sources)}${member.note?`<p>${escape(member.note)}</p>`:''}${isList&&record.kind==='goal'?`<small>${member.completed?'✓ Valaha teljesítve':'Még nincs teljesítés'}</small>`:''}</div><div class="whole-actions">${button('Megnyitás','target',`data-index="${index}"`)}${button('↑','up',`data-index="${index}" ${Number(member.position??offset+index)===0?'disabled':''} aria-label="${escape(targetTitle(member.target))} feljebb"`)}${button('↓','down',`data-index="${index}" ${Number(member.position??offset+index)===total-1?'disabled':''} aria-label="${escape(targetTitle(member.target))} lejjebb"`)}${button('Megjegyzés','note',`data-index="${index}"`)}${button('Eltávolítás','remove',`data-index="${index}"`)}</div></li>`).join('')}</ol>${members.length?'':empty('Még nincs tag. Ugyanaz a tartalom több saját összeállításban is szerepelhet.')}<div class="whole-actions">${offset?button('← Előző 100','member-previous'):''}<span>${members.length?offset+1:0}–${offset+members.length} / ${total}</span>${offset+members.length<total?button('További tagok →','member-next'):''}</div><p class="personal-form-error" role="alert"></p>`;
+                box.innerHTML=`<p>${escape(record.description||'')}${record.archived?' · Archivált':''}</p>${sourceContext(record.legacy_series_sources)}${isList&&record.kind==='goal'?`<p>${Number(record.completed||0)} / ${total} · Valaha teljesítve</p>`:''}<div class="whole-actions">${button('Adatok módosítása','edit')}${button('+ Tartalom','add')}${isList?button(record.archived?'Archiválás feloldása':'Archiválás','archive'):''}</div>${record.partial?empty('A sorrend módosításához válaszd az összes tételt megjelenítő nézetet.'):''}<ol class="personal-ordered" start="${offset+1}">${members.map((member,index)=>`<li class="personal-row"><div><strong>${escape(targetTitle(member.target))}</strong>${member.component_id?'<small>Részegység</small>':''}${sourceContext(member.legacy_series_sources)}${member.note?`<p>${escape(member.note)}</p>`:''}${isList&&record.kind==='goal'?`<small>${member.completed?'✓ Valaha teljesítve':'Még nincs teljesítés'}</small>`:''}</div><div class="whole-actions">${button('Megnyitás','target',`data-index="${index}"`)}${button('↑','up',`data-index="${index}" ${record.partial||Number(member.position??offset+index)===0?'disabled':''} aria-label="${escape(targetTitle(member.target))} feljebb"`)}${button('↓','down',`data-index="${index}" ${record.partial||Number(member.position??offset+index)===total-1?'disabled':''} aria-label="${escape(targetTitle(member.target))} lejjebb"`)}${button('Megjegyzés','note',`data-index="${index}"`)}${button('Eltávolítás','remove',`data-index="${index}"`)}</div></li>`).join('')}</ol>${members.length?'':empty('Még nincs tag. Ugyanaz a tartalom több saját összeállításban is szerepelhet.')}<div class="whole-actions">${offset?button('← Előző 100','member-previous'):''}<span>${members.length?offset+1:0}–${offset+members.length} / ${total}</span>${offset+members.length<total?button('További tagok →','member-next'):''}</div><p class="personal-form-error" role="alert"></p>`;
                 let busy=false;
                 const mutateMember=async(action,payload)=>{if(busy)return;busy=true;box.querySelectorAll('button').forEach(b=>b.disabled=true);try{await command(action+'_'+kind+'_member',{id,expected_revision:record.revision,...payload},valid);check(valid);if(action==='remove'&&members.length===1&&offset)offset=Math.max(0,offset-100);await refresh();}catch(error){if(valid()&&error!==stale){box.querySelector('.personal-form-error').textContent=errorText(error);box.appendChild(document.createElement('div')).innerHTML=button('Adatok újratöltése','reload');}}finally{busy=false;}};
                 box.onclick=event=>{const control=event.target.closest('[data-personal]');if(!control)return;const action=control.dataset.personal,index=Number(control.dataset.index),member=members[index];
                     if(action==='edit')editCollection(kind,record,refresh);if(action==='target')openTarget(member.target_id);if(action==='reload')refresh();
                     if(action==='member-previous'){offset=Math.max(0,offset-100);refresh();}if(action==='member-next'){offset+=100;refresh();}
-                    if(action==='up'||action==='down'){const position=Number(member.position??offset+index);mutateMember('move',{position,to_position:position+(action==='up'?-1:1)});}
+                    if(!record.partial&&(action==='up'||action==='down')){const position=Number(member.position??offset+index);mutateMember('move',{position,to_position:position+(action==='up'?-1:1)});}
                     if(action==='remove')mutateMember('remove',{position:Number(member.position??offset+index)});
                     if(action==='note')formDialog('Tagság megjegyzése',textarea('note','Megjegyzés',member.note),(form,guard)=>command('update_'+kind+'_member',{id,expected_revision:record.revision,position:Number(member.position??offset+index),note:form.elements.note.value},guard),refresh);
                     if(action==='add')chooseTarget('Tartalom hozzáadása',async target=>{
@@ -436,6 +454,7 @@
         };bind(el,{'retry-collection':refresh});refresh();
     }
     const seriesWarningLabels={
+        partial_visibility:'A teljes sorozat összekötéséhez válaszd az összes tételt megjelenítő nézetet.',
         empty_series_skipped:'Az üres sorozatmezőjű tételek nem szerepelnek az előnézetben.',
         invalid_series_skipped:'Néhány sorozatmező nem értelmezhető szövegként; ezeket külön kell ellenőrizni a katalógusban.',
         missing_issue_no:'Van tartalom megadott eredeti sorszám nélkül.',
@@ -491,7 +510,7 @@
                 if(candidate.catalog_id!==descriptor.catalog_id)throw new Error('Közben megváltozott a kiválasztott katalógus. Nyisd meg újra az előnézetet.');
                 const groups=candidate.linked_group?[candidate.linked_group]:[...new Map((candidate.matching_groups||[]).map(group=>[group.id,group])).values()];
                 const defaultGroup=candidate.linked_group?.id||'';
-                const blockedWarning=(candidate.warnings||[]).find(warning=>['linked_group_deleted','edition_media_family_mismatch'].includes(warning));
+                const blockedWarning=(candidate.warnings||[]).find(warning=>['linked_group_deleted','edition_media_family_mismatch','partial_visibility'].includes(warning));
                 const blocked=Boolean(blockedWarning);
                 const fields=`<p><strong class="personal-source-text">${escape(candidate.series)}</strong><br>${escape(sourceFieldLabel(candidate.source_field))} · ${escape(mediaFamilyLabel(candidate.media_family))} · ${Number(candidate.member_total)} tartalom · ${Number(candidate.item_total)} katalóguspéldány</p>${seriesWarnings(candidate.warnings)}<p>A forrás szerinti sorszámokat változatlanul megőrizzük. A már meglévő tagok, megjegyzések és sorrend megmaradnak. Az új tartalmak a sorozat végére kerülnek; a korábban kézzel eltávolított tagok nem kerülnek vissza.</p><section class="personal-series-members" aria-label="Összekötendő tartalmak" aria-live="polite">${seriesMembersPage(candidate,0)}</section>${select('group_id','Hová kapcsoljuk a tartalmakat?',(candidate.linked_group?'':option('','Új sorozat létrehozása',''))+groups.map(group=>option(group.id,group.name+' · '+Number(group.total||0)+' tartalom',defaultGroup)).join(''))}${input('name','Az új sorozat neve',candidate.series,'maxlength="200" required')}<p class="whole-muted">${candidate.linked_group?'Ez a forrás már a kiválasztott sorozathoz kapcsolódik. Az ismételt jóváhagyás csak az új tartalmakat veheti fel.':groups.length?'Van azonos nevű sorozat. Válaszd ki kifejezetten, vagy adj más nevet az új sorozatnak.':'A megerősítés új sorozati kapcsolatot hoz létre; nem készül új katalóguspéldány.'}</p>${checkbox('confirmed','Átnéztem ezt a sorozatot és az eredeti sorszámokat; jóváhagyom az összes felsorolt tartalom összekötését.',false)}${button('Előnézet újratöltése','reload-series-candidate')}`;
                 loading.close();

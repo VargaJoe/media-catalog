@@ -1,0 +1,126 @@
+/* Keep filter fields responsive to the available dialog width, including
+   split windows, mobile WebViews and enlarged text. */
+.shelf-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    min-width: 0;
+    color: var(--catalog-text);
+    overflow-wrap: anywhere;
+    container-type: inline-size;
+}
+.shelf-filters .sf-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .75rem;
+    align-items: start;
+}
+.shelf-filters .sf-grid:first-of-type {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+.shelf-filters .sf-extra {
+    padding: .875rem;
+    background: var(--catalog-soft);
+    border-radius: .75rem;
+}
+.shelf-filters .sf-extra:empty { display: none; }
+.shelf-filters .sf-field, .shelf-filters .sf-number {
+    display: grid;
+    gap: .35rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+    color: inherit;
+    font-size: .9rem;
+    font-weight: 600;
+}
+.shelf-filters .sf-number { gap: 0; }
+.shelf-filters .sf-number legend { padding: 0 0 .35rem; }
+.shelf-filters .sf-inputs { display: flex; gap: .5rem; min-width: 0; }
+.shelf-filters :is(input:not([type=checkbox]), select, button) {
+    display: block;
+    min-width: 0;
+    width: 100%;
+    min-height: 44px;
+    padding: .55rem .65rem;
+    margin: 0;
+    border: 1px solid var(--catalog-border);
+    border-radius: .55rem;
+    background: var(--catalog-surface);
+    color: var(--catalog-text);
+    font: inherit;
+    font-size: 1rem;
+    font-weight: 400;
+    text-overflow: ellipsis;
+}
+.shelf-filters input::placeholder { color: var(--catalog-muted); opacity: 1; }
+.shelf-filters input:disabled { opacity: .55; cursor: default; }
+.shelf-filters :is(summary, select, button, .sf-check, input[type=checkbox]) { cursor: pointer; }
+.shelf-filters :focus-visible { outline: 2px solid var(--catalog-primary); outline-offset: 2px; }
+.shelf-filters .sf-check {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    gap: .6rem;
+    margin: 0;
+    color: var(--catalog-text);
+    font-size: .9rem;
+    font-weight: 400;
+}
+.shelf-filters .sf-check input[type=checkbox] {
+    width: 1.15rem;
+    height: 1.15rem;
+    min-height: 0;
+    margin: 0;
+    flex-shrink: 0;
+    accent-color: var(--catalog-primary);
+}
+.shelf-filters .sf-help {
+    grid-column: 1 / -1;
+    margin: 0;
+    color: var(--catalog-muted);
+    font-size: .875rem;
+    line-height: 1.5;
+}
+.shelf-filters .sf-facet {
+    min-width: 0;
+    padding-inline: .75rem;
+    border: 1px solid var(--catalog-border);
+    border-radius: .6rem;
+    background: var(--catalog-surface);
+}
+.shelf-filters .sf-facet summary {
+    min-height: 44px;
+    padding-block: .65rem;
+    font-size: .95rem;
+    font-weight: 600;
+}
+.shelf-filters .sf-active { border-color: var(--catalog-primary); }
+.shelf-filters .sf-active summary span {
+    display: block;
+    margin-top: .2rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 400;
+    font-size: .875rem;
+    color: var(--catalog-primary);
+}
+.shelf-filters .sf-choices {
+    max-height: min(15rem, 42vh);
+    overflow-y: auto;
+    padding: .35rem;
+    margin: .25rem -.35rem;
+}
+.shelf-filters .sf-choices button { color: var(--catalog-primary); }
+.shelf-filters .sf-choices .sf-check:hover { background: var(--catalog-soft); }
+@container (max-width: 35rem) {
+    .shelf-filters .sf-grid, .shelf-filters .sf-grid:first-of-type { grid-template-columns: minmax(0, 1fr); }
+}
+@container (min-width: 36rem) {
+    .shelf-filters .sf-extra > :nth-child(3) { grid-column: 1 / -1; }
+}
+@container (max-width: 16rem) {
+    .shelf-filters .sf-inputs { flex-direction: column; }
+}

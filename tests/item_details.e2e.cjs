@@ -104,7 +104,8 @@ const root = path.resolve(__dirname, '..');
             const preview = page.locator('.library-detail-panel');
             assert.equal(await preview.locator('form,input,textarea,select,.sheet-edit,[onclick*="deleteBook"],[onclick*="startEdit"]').count(),0);
             await preview.locator('#book-authors-section-panel .book-authors').waitFor();
-            assert.equal(await preview.locator('.detail-panel-actions button').count(),1);
+            assert.equal(await preview.locator('.detail-panel-actions button').count(),2);
+            assert.ok(await preview.locator('.detail-panel-actions .shelf-item').isVisible());
             assert.ok(await preview.locator('.sheet-open').evaluate(el => el.offsetWidth < el.parentElement.offsetWidth * .75));
             assert.ok(await preview.getByRole('button',{name:'Részletek',exact:true}).isVisible());
             const quickText = await preview.innerText();
@@ -174,7 +175,8 @@ const root = path.resolve(__dirname, '..');
                 }
                 assert.equal(await sheet.locator('a').count(),1);
                 assert.equal(await sheet.locator('input,textarea,select:not(.section-picker select)').count(),0);
-                assert.equal(await sheet.locator('#sheet-actions button').isVisible(),false);
+                assert.equal(await sheet.locator('#sheet-actions button:visible').count(),0);
+                assert.equal(await sheet.locator('#sheet-actions .shelf-item').count(),1);
                 assert.equal(await sheet.evaluate(el => [el,...el.querySelectorAll('.sheet-scroll,.sheet-bar')].every(x=>x.scrollWidth<=x.clientWidth+1)),true);
                 if (!i) {
                     await click('[aria-controls="sheet-actions"]');
