@@ -168,6 +168,7 @@ class App {
         page = page === 'lists' ? 'collections' : page;
         page = ['home', 'library', 'people', 'import', 'settings', 'history', 'progress', 'collections'].includes(page) ? page : 'home';
         const renderRevision = this.renderRevision = (this.renderRevision || 0) + 1;
+        window.ShelfTools?.leavePage();
         this.catalogReturn = null;
         // Settings change presentation only. Reuse an already loaded shelf in the same live session.
         const reuseShelf = page === 'library' && this.currentPage === 'settings' &&
@@ -287,6 +288,7 @@ class App {
                                 <button type="button" class="mobile-panel-back" onclick="app.toggleLibrarySidebar()">← Katalógus</button>
                                 <h2>Szűrők</h2>
                             </div>
+                            ${window.ShelfTools?.sidebar() || ''}
                             <div class="sidebar-section">
                                 <h3>Médiatípus</h3>
                                 <div class="media-filter-options">
@@ -312,6 +314,7 @@ class App {
                         <div class="library-content">
                           <label id="library-search-row" class="library-search-row" ${this.librarySearchOpen ? '' : 'hidden'}>${window.CatalogView.icon('search')}<input id="library-search" type="search" placeholder="Cím, szerző, ISBN…" aria-label="Keresés a könyvtárban" value="${this.escapeHtml(this.libraryQuery)}" oninput="app.searchLibrary(this.value)"></label>
                           <div id="library-order-notice" role="status" hidden></div>
+                          <div id="shelf-chips" hidden></div>
                           <div id="library-load-status" role="status" hidden></div>
                           <div id="books-list"></div>
                         </div>
@@ -387,6 +390,7 @@ class App {
                 </div>
             </div>
             <div class="detail-panel-actions">
+                ${window.ShelfTools?.actions(book) || ''}
                 <button type="button" class="sheet-tool sheet-open" aria-haspopup="dialog" onclick="app.openItemSheet(${Number(book.id)})">Részletek <span aria-hidden="true">→</span></button>
             </div>
         `;
@@ -740,7 +744,10 @@ class App {
                 }
             });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            const books = await response.json();
+            const rows = await response.json();
+            if (!current()) return;
+            const books = catalogClient.info?.shelf_tools === 1
+                ? await window.ShelfTools.load(rows, controller.signal) : rows;
             if (!current()) return;
             if (!Array.isArray(books)) throw new Error('Invalid catalog list');
             if (window.SkinFlow) {
@@ -752,6 +759,10 @@ class App {
                 });
             }
             this.books = books;
+            if (this.selectedBook && !books.some(row => row.id === this.selectedBook.id)) {
+                this.backToLibrary();
+                document.querySelector('.library-detail-panel')?.replaceChildren();
+            }
             this.creatorState = catalogClient.info?.creator_summary === 1 ? 'loading' : 'unsupported';
             // Avoid two paints for fast summaries, but never block the shelf on optional data.
             const pending = Promise.all([this.loadCreators(controller.signal), this.refreshGameLibrary(false, controller.signal)]);
@@ -777,6 +788,17 @@ class App {
         } catch (error) {
             if (!current()) return;
             console.error('Shelf load failed', error.name);
+            if (catalogClient.info?.shelf_tools === 1) {
+                this.books = [];
+                this.selectedBook = null;
+                const count = document.getElementById('library-item-count');
+                if (count) count.textContent = '…';
+                document.getElementById('shelf-chips')?.replaceChildren();
+                document.getElementById('books-list')?.replaceChildren();
+                document.querySelector('.library-detail-panel')?.replaceChildren();
+                document.querySelector('.library-detail-panel')?.classList.remove('open');
+                this.syncLibraryPanels();
+            }
             const message = error.name === 'AbortError'
                 ? 'A katalógus betöltése túllépte az időkorlátot.'
                 : 'A katalógus nem tölthető be. Ellenőrizd a kapcsolatot.';
@@ -819,6 +841,7 @@ class App {
             if (!current()) return false;
             if (!Array.isArray(summary.items)) throw new Error('Invalid game summary');
             const byId = new Map(summary.items.map(item => [item.item_id, item]));
+            window.ShelfTools?.limitGameReferences(books, byId);
             for (const book of books) if (book.media_type === 'game') book.game_summary = byId.get(book.id);
             this.gameLibrarySummaryState = books.some(book => book.media_type === 'game' && !book.game_summary) ? 'error' : 'ready';
         } catch (_) {
@@ -847,6 +870,11 @@ class App {
         }
         const focusId = container.contains?.(document.activeElement) ? document.activeElement?.id : null;
         const options = window.CatalogView.gameFilterOptions(this.books);
+        if (window.ShelfTools?.enabled()) {
+            const platforms = this.books.filter(book=>book.media_type === 'game')
+                .map(book=>book.shelf?.meta.platform?.trim()).filter(Boolean);
+            options.platforms = [...new Set([...options.platforms,...platforms])].sort((a,b)=>a.localeCompare(b,'hu'));
+        }
         const choices = (values, selected, all) => [['', all], ...[...new Set([...values, ...(selected ? [selected] : [])])].map(value => [value, value])]
             .map(([value, label]) => `<option value="${this.escapeHtml(value)}"${value === selected ? ' selected' : ''}>${this.escapeHtml(label)}</option>`).join('');
         container.innerHTML = `<fieldset><legend>Játékok: bolt, platform és DLC</legend>
@@ -882,18 +910,19 @@ class App {
             ...(this.gameLibrarySummaryState === 'ready' && ['all', 'game'].includes(this.currentMediaTypeFilter)
                 ? {gameStore: this.gameStoreFilter, gamePlatform: this.gamePlatformFilter, gameKind: this.gameKindFilter} : {})
         };
-        const key = JSON.stringify(filters);
+        const shelf = window.ShelfTools?.enabled() ? window.ShelfTools : null;
+        const key = JSON.stringify([filters, shelf?.key()]);
         if (key !== this.libraryPageKey) {
             this.libraryPageKey = key;
             this.libraryPage = 1;
             this.scrollLibraryToTop();
         }
-        const results = window.CatalogView.select(this.books, filters);
+        const results = shelf ? shelf.select(this, filters) : window.CatalogView.select(this.books, filters);
         const page = window.CatalogView.pageOf(results, this.libraryPage);
         this.libraryPage = page.current;
         this.showLibraryOrderNotice();
         const filterDot = document.querySelector('.library-filter-dot');
-        if (filterDot) filterDot.hidden = !(this.currentMediaTypeFilter !== 'all' || this.libraryQuery ||
+        if (filterDot) filterDot.hidden = !(shelf?.active() || this.currentMediaTypeFilter !== 'all' || this.libraryQuery ||
             this.libraryLetter !== 'all' || this.libraryOwnedOnly || (this.libraryOwnership && this.libraryOwnership !== 'all') ||
             (this.gameLibrarySummaryState === 'ready' && (this.gameStoreFilter || this.gamePlatformFilter || this.gameKindFilter !== 'all')));
 
@@ -903,7 +932,7 @@ class App {
         }
 
         if (results.length === 0) {
-            container.innerHTML = this.books.length
+            container.innerHTML = this.books.length || shelf?.active()
                 ? '<div class="empty-state"><h3>Nincs találat</h3><p>Módosítsd a keresést vagy a szűrőket.</p><button type="button" class="btn btn-secondary" onclick="app.resetLibraryFilters()">Szűrők törlése</button></div>'
                 : '<div class="empty-state"><h3>A katalógus még üres</h3><p>A Felvitel gombbal hozzáadhatod az első elemet.</p></div>';
             return;
@@ -953,6 +982,7 @@ class App {
             </nav>`;
         const gridClass = flow ? 'flow-grid' : 'books-grid';
         container.innerHTML = `${pager('top')}<div class="${gridClass}">${booksHtml}</div>${pager('bottom')}`;
+        shelf?.decorate(container);
         if (flow) {
             const grid = container.querySelector('.flow-grid');
             const host = container.closest('.library-content');
@@ -1467,6 +1497,7 @@ class App {
     }
 
     setCatalogVisible(visible) {
+        if (!visible) window.ShelfTools?.disconnect(this);
         if (this.coverManager && (this.coverManager.identity !== catalogClient.catalogIdentity ||
             catalogClient.state === 'disconnected')) this.hideForm(true);
         const draft = document.getElementById('edit-item-form');
@@ -4802,6 +4833,7 @@ class App {
     }
 
     filterByMediaType(mediaType) {
+        window.ShelfTools?.changeType(this, mediaType);
         this.currentMediaTypeFilter = mediaType;
         document.querySelectorAll('.media-filter-button').forEach(button => {
             button.classList.toggle(
@@ -4855,6 +4887,7 @@ class App {
     }
 
     handleBackNavigation() {
+        if (window.ShelfTools?.closeDialog()) return true;
         if (window.CoverViewer?.close()) return true;
         const menu = document.getElementById('sheet-actions');
         if (menu && !menu.hidden) {
@@ -4977,6 +5010,12 @@ class App {
     }
 
     resetLibraryFilters() {
+        const refresh = window.ShelfTools?.reset();
+        if (refresh) {
+            this.selectedBook = null;
+            this.books = [];
+            this.loadedShelf = null;
+        }
         this.libraryQuery = '';
         this.libraryLetter = 'all';
         this.currentMediaTypeFilter = 'all';
@@ -4990,9 +5029,13 @@ class App {
         const field = document.getElementById('library-search'); if (field) field.value = '';
         document.querySelectorAll('.media-filter-button').forEach(button => button.classList.toggle('active', button.textContent.trim() === 'Összes'));
         document.querySelectorAll('.alpha-button').forEach(button => button.classList.toggle('active', button.textContent.trim() === 'Összes'));
-        this.displayBooks();
+        if (refresh) this.render('library');
+        else this.displayBooks();
         if (this.isMobileTimeline() && this.isLibrarySidebarOpen) this.toggleLibrarySidebar();
     }
+
+    openDynamicGroups() { return window.ShelfTools.groups(this); }
+    normalShelfMode() { return window.ShelfTools.changeMode(this, 'normal'); }
 
     syncLibraryPanels() {
         if (this.modalInertState) return;

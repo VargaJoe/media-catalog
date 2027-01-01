@@ -221,6 +221,28 @@ async function serveAssets(directory) {
                 await (await mobile.isVisible() ? mobile : page.locator('.library-detail-panel .btn-close-panel')).click();
             };
             const saveDetails = async () => { await panel.locator('[data-game-form="details"] button[type="submit"]').click(); await saved(); };
+            // Exercise the same shelf commands through server assets and both packaged remote shells.
+            await card(legacy.id).click({button:'right'});
+            await page.click('.shelf-dialog [data-private]');
+            await page.waitForFunction(() => document.querySelectorAll('.book-card').length === 6);
+            await page.click('.shelf-toast button');
+            await page.waitForFunction(() => app.gameLibrarySummaryState === 'ready' && document.querySelectorAll('.book-card').length === 7);
+            await selectFilter('store', 'Steam');
+            await page.click('#shelf-advanced');
+            const modal = page.locator('.shelf-dialog');
+            assert.equal(await modal.locator('[name=gameStore]').inputValue(), 'Steam');
+            await modal.locator('[data-store]').click();
+            await modal.locator('[data-name]').fill('Store selection');
+            await modal.locator('[data-save]').click();
+            await page.locator('.shelf-chip').filter({hasText:'Store selection'}).waitFor();
+            await count(1);
+            await page.evaluate(() => app.openDynamicGroups());
+            await modal.locator('[data-delete]').click();
+            await modal.locator('[data-save]').click();
+            await modal.getByText('Még nincs mentett szűrésed.').waitFor();
+            await modal.locator('header [data-close]').click();
+            await count(7);
+            checks.push('private item and undo', 'store filter saved as a dynamic group and removed');
             assert.match(await card(base.id).innerText(), /Steam · PC/);
             assert.match(await card(base.id).innerText(), /GOG · XBOX360/);
             assert.match(await card(linked.id).innerText(), /DLC/);

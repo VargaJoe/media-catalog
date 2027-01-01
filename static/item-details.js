@@ -170,7 +170,7 @@
             <strong id="sheet-title">${escape(item.title)}</strong>
             <button type="button" class="sheet-tool sheet-edit" onclick="app.startEditItem(${id})">Szerkesztés</button>
             <button type="button" class="sheet-tool" aria-label="További műveletek" aria-expanded="false" aria-controls="sheet-actions" onclick="app.toggleItemActions(this)">⋯</button>
-            <div id="sheet-actions" hidden><button type="button" onclick="app.deleteBook(${id})">Tétel törlése…</button></div>
+            <div id="sheet-actions" hidden>${globalThis.ShelfTools?.actions(item) || ''}<button type="button" onclick="app.deleteBook(${id})">Tétel törlése…</button></div>
           </header>
           <div class="sheet-tabs" role="tablist" aria-label="Részletek">
             ${tabs.map(({id:key,label},i)=>`<button type="button" role="tab" id="sheet-tab-${key}" aria-controls="sheet-panel-${key}" data-sheet-tab="${key}" aria-selected="${i===0}" tabindex="${i===0?0:-1}">${escape(label)}</button>`).join('')}

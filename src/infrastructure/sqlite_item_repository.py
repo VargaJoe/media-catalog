@@ -37,7 +37,9 @@ class SQLiteItemRepository(GameLibraryMixin, ItemRepository):
         self._migrate_schema()
         self._install_item_instances()
         from infrastructure.tracking_schema import install_tracking
+        from infrastructure.shelf import install_shelf
         install_tracking(self.engine)
+        install_shelf(self.engine)
 
     def _migrate_legacy_table_names(self):
         """Upgrade book-centric table names before ORM table creation.

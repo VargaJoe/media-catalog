@@ -44,8 +44,12 @@ class SQLiteTrackingRepository:
               'checkpoint': 'tracking_checkpoints', 'component': 'tracking_components',
               'list': 'tracking_lists', 'group': 'tracking_groups'}
 
-    def __init__(self, db_path='library.db'):
+    def __init__(self, db_path='library.db', *, visibility='all'):
         self.db_path = str(db_path)
+        if visibility not in ('all', 'normal', 'private'):
+            raise TrackingError('Unknown visibility')
+        # Migrations always read the full catalog, even on a filtered first visit.
+        self.visibility = 'all'
         with self.connection() as db:
             row = db.execute('SELECT * FROM tracking_meta').fetchone()
             self.catalog_id = row['catalog_id']
@@ -54,6 +58,49 @@ class SQLiteTrackingRepository:
             if db.execute('SELECT 1 FROM tracking_legacy_pending LIMIT 1').fetchone():
                 db.execute('BEGIN IMMEDIATE')
                 self._migrate_legacy(db)
+        self.visibility = visibility
+
+    def _visible_catalog(self, db):
+        """Connection-local read views filter counts, searches and pages at source.
+
+        Shadow only on opt-in reads. Commands, exports and migration receipts
+        always use the full tables. Member positions remain absolute for edits.
+        """
+        private = int(self.visibility == 'private')
+        db.execute(f'''CREATE TEMP VIEW media_items AS SELECT i.* FROM main.media_items i
+            WHERE EXISTS (SELECT 1 FROM main.item_instances x JOIN main.shelf_private p
+                ON p.item_id=x.item_id AND p.item_instance=x.instance WHERE x.item_id=i.id)={private}''')
+        db.execute('''CREATE TEMP VIEW tracking_item_links AS
+            SELECT l.* FROM main.tracking_item_links l JOIN media_items i ON i.id=l.item_id''')
+        # A shared work keeps its original primary if visible. Otherwise the
+        # first visible edition supplies both the search key and display data.
+        # Only a genuinely removed work may fall back to its retained snapshot.
+        db.execute(f'''CREATE TEMP VIEW tracking_targets AS
+            SELECT t.id,i.id AS item_id,coalesce(i.title,t.title) AS title,
+                coalesce(i.media_type,t.media_type) AS media_type,t.profile_id,t.linked_to,t.snapshot_json,t.revision
+            FROM main.tracking_targets t LEFT JOIN media_items i ON i.id=coalesce(
+                (SELECT id FROM media_items WHERE id=t.item_id),
+                (SELECT item_id FROM tracking_item_links WHERE target_id=t.id ORDER BY item_id LIMIT 1))
+            WHERE i.id IS NOT NULL OR (
+                t.item_id IS NULL AND NOT EXISTS (SELECT 1 FROM main.tracking_item_links WHERE target_id=t.id)
+                AND coalesce(json_extract(t.snapshot_json,'$.shelf_private'),0)={private})''')
+        db.execute('''CREATE TEMP VIEW tracking_observations AS
+            SELECT o.* FROM main.tracking_observations o JOIN tracking_targets t ON t.id=o.target_id
+            JOIN main.tracking_targets original ON original.id=t.id AND original.item_id IS t.item_id''')
+        db.execute('''CREATE TEMP VIEW tracking_members AS
+            SELECT m.* FROM main.tracking_members m JOIN tracking_targets t ON t.id=m.target_id''')
+        for kind in ('list', 'group'):
+            # Empty collections must remain available when adding the first item.
+            db.execute(f'''CREATE TEMP VIEW tracking_{kind}s AS SELECT c.* FROM main.tracking_{kind}s c
+                WHERE NOT EXISTS (SELECT 1 FROM main.tracking_members WHERE owner_kind='{kind}' AND owner_id=c.id)
+                   OR EXISTS (SELECT 1 FROM tracking_members WHERE owner_kind='{kind}' AND owner_id=c.id)''')
+        db.execute('''CREATE TEMP VIEW tracking_series_provenance AS
+            SELECT p.* FROM main.tracking_series_provenance p JOIN tracking_item_links l
+            ON l.item_id=p.item_id AND l.target_id=p.target_id''')
+        db.execute('''CREATE TEMP VIEW tracking_series_links AS
+            SELECT s.* FROM main.tracking_series_links s WHERE EXISTS (
+                SELECT 1 FROM tracking_series_provenance p WHERE p.candidate_id=s.candidate_id)''')
+        db.execute('PRAGMA query_only=ON')
 
     @contextmanager
     def connection(self):
@@ -61,6 +108,9 @@ class SQLiteTrackingRepository:
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA foreign_keys=ON')
         try:
+            if self.visibility != 'all':
+                self._visible_catalog(db)
+                db.execute('BEGIN')
             yield db
             db.commit()
         except BaseException:
@@ -703,6 +753,10 @@ class SQLiteTrackingRepository:
 
     def _collection_detail(self, db, entity, identity, limit=100, offset=0):
         record = self._collection_summary(db, entity, identity)
+        if self.visibility != 'all':
+            count = db.execute('SELECT count(*) FROM main.tracking_members WHERE owner_kind=? AND owner_id=?',
+                               (entity, identity)).fetchone()[0]
+            record['partial'] = record['total'] != count
         members = []
         targets = {}
         for row in db.execute('SELECT * FROM tracking_members WHERE owner_kind=? AND owner_id=? ORDER BY position LIMIT ? OFFSET ?', (entity, identity, limit, offset)):
@@ -777,7 +831,9 @@ class SQLiteTrackingRepository:
 
     def checkpoints(self, cycle_id, limit=50, offset=0):
         with self.connection() as db:
-            self._get(db, 'cycle', cycle_id)
+            cycle = self._get(db, 'cycle', cycle_id)
+            if self.visibility != 'all':
+                self._target(db, cycle['target_id'])
             count = db.execute('SELECT count(*) FROM tracking_checkpoints WHERE cycle_id=? AND deleted_at IS NULL', (cycle_id,)).fetchone()[0]
             rows = db.execute('SELECT * FROM tracking_checkpoints WHERE cycle_id=? AND deleted_at IS NULL ORDER BY created_at DESC,id LIMIT ? OFFSET ?', (cycle_id, limit, offset))
             return {'items': [self._record(r) for r in rows], 'total': count, 'limit': limit, 'offset': offset}

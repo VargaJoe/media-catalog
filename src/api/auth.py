@@ -220,6 +220,8 @@ def install_owner_auth(app: FastAPI, auth: OwnerAuth, *, agent_auth: AgentAuth |
             info["clz_staged_covers"] = True
         if getattr(app.state, "personal_tracking", False):
             info["personal_tracking"] = app.state.personal_tracking
+        if getattr(app.state, "shelf_tools", False):
+            info["shelf_tools"] = app.state.shelf_tools
         if getattr(app.state, "creator_summary", False):
             info["creator_summary"] = app.state.creator_summary
         if getattr(app.state, "scoped_covers", False):

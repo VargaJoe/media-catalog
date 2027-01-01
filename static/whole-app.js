@@ -17,9 +17,21 @@
         notice.dataset.state=running?'running':'uncertain';
         notice.innerHTML=pending?(running?`<p>Importálás folyamatban.</p><button class="btn" onclick="app.render('import')">Folyamat megnyitása</button>`:`<p>Az import eredménye ellenőrzésre vár ebben a katalógusban: <strong>${e(pending.server)}</strong>.</p><button class="btn" onclick="app.render('import')">Import állapotának ellenőrzése</button>`):'';
     }
-    const heading = (title, description, actions='') => `<header class="whole-heading"><div><p class="whole-eyebrow">MEDIA CATALOG</p><h2 tabindex="-1">${title}</h2><p>${description}</p></div><div class="whole-actions">${actions}</div></header>`;
+    function shelfModeAction() {
+        const mode = root.catalogClient.info?.shelf_tools===1 ? root.ShelfTools?.mode() : 'normal';
+        if (!mode || mode==='normal') return '';
+        return `<span>${mode==='private'?'Privát tételek':'Minden tétel, a privát is'}</span><button class="btn" type="button" onclick="app.normalShelfMode()">Normál nézet</button>`;
+    }
+    const heading = (title, description, actions='') => `<header class="whole-heading"><div><p class="whole-eyebrow">MEDIA CATALOG</p><h2 tabindex="-1">${title}</h2><p>${description}</p></div><div class="whole-actions">${shelfModeAction()}${actions}</div></header>`;
     const message = (text, retry='') => `<div class="whole-message" role="status"><p>${e(text)}</p>${retry ? `<button class="btn" onclick="${retry}">Újrapróbálás</button>` : ''}</div>`;
     const methods = {
+        shelfModeAction,
+        async visiblePageItems() {
+            const items = await this.readPage('items');
+            if (root.catalogClient.info?.shelf_tools!==1) return items;
+            if (!root.ShelfTools) throw new Error('A láthatósági beállítások nem tölthetők be.');
+            return root.ShelfTools.visibleItems(items);
+        },
         pageToken() { return {revision:this.renderRevision, generation:root.catalogClient.generation}; },
         pageCurrent(token) { return token.revision === this.renderRevision && token.generation === root.catalogClient.generation && root.catalogClient.state === 'ready'; },
         async readPage(path, options) {
@@ -33,7 +45,7 @@
         async loadOverview() {
             const token = this.pageToken();
             try {
-                const items = await this.readPage('items');
+                const items = await this.visiblePageItems();
                 if (!this.pageCurrent(token)) return;
                 this.books = items;
                 const owned = items.filter(item => item.collection_status !== false).length;
@@ -45,11 +57,13 @@
         },
         async showPhotoBookIntakeFromHome() { const revision=(this.renderRevision||0)+1; const generation=root.catalogClient.generation; await this.render('library'); if (root.catalogClient.state === 'ready' && this.currentPage==='library' && this.renderRevision===revision && generation===root.catalogClient.generation) this.showPhotoBookIntake(); },
         async openCatalogFilter(type, ownership) {
+            root.ShelfTools?.clearFilters();
             this.libraryQuery=''; this.libraryLetter='all'; this.currentMediaTypeFilter=type;
             this.libraryOwnership=ownership; this.libraryOwnedOnly=ownership==='owned'; this.selectedBook=null;
             await this.render('library');
         },
         async openCatalogItem(id, origin) {
+            root.ShelfTools?.clearFilters();
             const person = this.selectedPersonId;
             const revision=(this.renderRevision||0)+1; const generation=root.catalogClient.generation;
             await this.render('library');
@@ -95,10 +109,12 @@
             document.querySelector('.people-workspace')?.classList.add('has-selection');
             if(root.matchMedia('(max-width:960px)').matches) detail.querySelector('h3')?.focus({preventScroll:true});
             try {
-                const [links,items]=await Promise.all([this.readPage(`people/${id}/items`),this.readPage('items')]);
+                const [relations,items]=await Promise.all([this.readPage(`people/${id}/items`),this.visiblePageItems()]);
                 if(!this.pageCurrent(token) || selection!==this.personSelection) return;
                 this.books=items;
-                document.getElementById('person-items').innerHTML=links.length ? links.map(link=>{const item=items.find(item=>item.id===link.item_id);return `<button class="person-linked-item" ${item?'':'disabled'} onclick="app.openCatalogItem(${Number(link.item_id)},'people')"><strong>${e(item?.title || 'Nem elérhető tétel')}</strong><small>${e(roles[link.role_type] || link.role_type || 'Közreműködő')}${link.character_name?' · '+e(link.character_name):''}</small></button>`;}).join('') : message('Ehhez a személyhez még nem kapcsolódik tétel. A tétel szerkesztőjében adhatsz meg közreműködőket.');
+                const visible = new Map(items.map(item=>[item.id,item]));
+                const links = root.catalogClient.info?.shelf_tools===1 ? relations.filter(link=>visible.has(link.item_id)) : relations;
+                document.getElementById('person-items').innerHTML=links.length ? links.map(link=>{const item=visible.get(link.item_id);return `<button class="person-linked-item" ${item?'':'disabled'} onclick="app.openCatalogItem(${Number(link.item_id)},'people')"><strong>${e(item?.title || 'Nem elérhető tétel')}</strong><small>${e(roles[link.role_type] || link.role_type || 'Közreműködő')}${link.character_name?' · '+e(link.character_name):''}</small></button>`;}).join('') : message('Ehhez a személyhez még nem kapcsolódik tétel. A tétel szerkesztőjében adhatsz meg közreműködőket.');
             } catch(error) { if(this.pageCurrent(token) && selection===this.personSelection) document.getElementById('person-items').innerHTML=message(error.message,`app.selectPerson(${id})`); }
         },
         closePersonDetail() { this.selectedPersonId=null; this.personSelection=(this.personSelection||0)+1; document.querySelector('.people-workspace')?.classList.remove('has-selection'); this.displayPeople(); document.getElementById('people-search')?.focus(); },

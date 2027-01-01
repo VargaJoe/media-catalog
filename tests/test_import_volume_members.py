@@ -261,10 +261,11 @@ class ImportVolumeMembersTests(unittest.TestCase):
         self.assertEqual(self.import_xml(payload)['imported_count'], 1)
         self.execute('DROP TABLE item_import_volume_members')
         # Reconstruct the historical eight-table catalog, rather than counting
-        # the additive tracking/game/cover tables from the current initializer.
+        # the additive tracking/game/cover/shelf tables from the current initializer.
         with closing(sqlite3.connect(self.database)) as connection, connection:
             connection.execute('DROP TRIGGER item_instance_insert')
-            for name in ('game_profiles', 'game_source_identities', 'game_ownerships',
+            connection.execute('DROP TRIGGER shelf_preserve_private')
+            for name in ('shelf_private', 'shelf_groups', 'game_profiles', 'game_source_identities', 'game_ownerships',
                          'cover_actions', 'cover_operations', 'cover_assets', 'item_instances'):
                 connection.execute(f'DROP TABLE "{name}"')
             objects = connection.execute("SELECT type,name FROM sqlite_schema WHERE name LIKE 'tracking_%' AND type IN ('trigger','table') ORDER BY type DESC").fetchall()

@@ -103,6 +103,20 @@ class LegacySeries:
                 target = db.execute('SELECT linked_to FROM tracking_targets WHERE id=?', (target['linked_to'],)).fetchone()
         linked_group = None
         warnings = set()
+        if self.repo.visibility != 'all':
+            # Linking requires consent to the complete source. A preview with
+            # hidden editions is useful to browse but cannot authorize a write.
+            count = db.execute('SELECT count(*) FROM main.media_items m WHERE m.media_type IS ? AND '+source,
+                               (media_type, series)).fetchone()[0]
+            changed_primary = db.execute('''SELECT 1 FROM main.tracking_targets t
+                JOIN tracking_targets visible ON visible.id=t.id
+                JOIN tracking_item_links l ON l.target_id=t.id JOIN media_items m ON m.id=l.item_id
+                WHERE t.item_id IS NOT visible.item_id AND m.media_type IS ? AND '''+source+' LIMIT 1',
+                (media_type, series)).fetchone()
+            hidden_link = not link and db.execute(
+                'SELECT 1 FROM main.tracking_series_links WHERE candidate_id=?', (candidate_id,)).fetchone()
+            if count != len(rows) or changed_primary or hidden_link:
+                warnings.add('partial_visibility')
         present = set()
         if link:
             group_row = db.execute('SELECT * FROM tracking_groups WHERE id=?', (link['group_id'],)).fetchone()
@@ -182,7 +196,8 @@ class LegacySeries:
     def preview(self, limit=50, offset=0, q='', candidate_id=None):
         with self.repo.connection() as db:
             # A consistent read snapshot spans source, provenance and summaries.
-            db.execute('BEGIN')
+            if not db.in_transaction:
+                db.execute('BEGIN')
             keys, warnings = self.keys(db, q)
             if candidate_id is not None:
                 key = next((key for key in keys if self.identity(*key) == candidate_id), None)
